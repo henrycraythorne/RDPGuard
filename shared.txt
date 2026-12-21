@@ -1,0 +1,1 @@
+# RDPGuard public blocklist. One public IP address per line.
