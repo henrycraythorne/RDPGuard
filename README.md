@@ -1,4 +1,4 @@
-# RDPGuard 3.0
+# RDPGuard 3.1
 
 A Windows service and desktop manager for blocking repeated failed logons.
 Five failures from one address within ten minutes trigger inbound and outbound
@@ -12,8 +12,7 @@ Review [Deploy.ps1](Deploy.ps1) first. Close RDPGuard Manager, keep independent
 console access and run this in **64-bit Windows PowerShell as Administrator**.
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/henrycraythorne/RDPGuard/main/Deploy.ps1').Content))
+irm https://henrycraythorne.github.io/RDPGuard/ | iex
 ```
 
 This runs current main as administrator. It downloads a source snapshot,
@@ -42,11 +41,10 @@ a few seconds. Service status indicates whether the process is running.
 See Guard.log for synchronization and monitoring errors.
 
 The service checks [version.txt](version.txt) on main at startup and hourly.
-The manager shows the latest result and UTC time. If a version is available,
-review changes and rerun the deployment command. Checks do not execute updates
-or transmit IP lists. If GitHub is unreachable local blocking continues.
+The manager shows the latest result and UTC time. Hourly checks only notify you. Click **Check for updates** to immediately install a newer version from main. The manager closes during the build, the service restarts, and the manager reopens. The update uses the same GitHub trust as the install command. IP lists stay local. If GitHub is unreachable local blocking continues.
 Maintainers should increment version.txt (major.minor.patch) and the assembly
 version in Guard.cs together for releases. Unversioned commits do not trigger alerts.
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
+

@@ -35,26 +35,34 @@ partial class Guard {
             File.Replace(path+".tmp",path,null);
         }
     }
-    static string CompareVersion(string text) {
+    internal static Version ParseVersion(string text) {
         Version latest;
         if(!Version.TryParse(text.Trim(),out latest) || latest.Build<0 || latest.Revision!=-1)
             throw new FormatException("Expected major.minor.patch");
-        return latest>Current ? "Update available: v"+latest+"  -  run Deploy.ps1" : "Up to date";
+        return latest;
+    }
+    static string CompareVersion(string text) {
+        Version latest=ParseVersion(text);
+        return latest>Current ? "Update available: v"+latest : "Up to date";
+    }
+    internal static Version FetchLatest() {
+        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+        var req=(HttpWebRequest)WebRequest.Create("https://raw.githubusercontent.com/henrycraythorne/RDPGuard/main/version.txt?check="+DateTime.UtcNow.Ticks);
+        req.Timeout=12000; req.ReadWriteTimeout=10000; req.AllowAutoRedirect=false;
+        req.UserAgent="RDPGuard-VersionCheck"; req.UseDefaultCredentials=false;
+        using(var res=(HttpWebResponse)req.GetResponse())
+        using(var reader=new StreamReader(res.GetResponseStream())) {
+            if(res.StatusCode!=HttpStatusCode.OK) throw new IOException();
+            var buf=new char[65]; int n=reader.ReadBlock(buf,0,65);
+            if(n>=65) throw new FormatException();
+            return ParseVersion(new string(buf,0,n));
+        }
     }
     void CheckUpdates() {
         do {
             string status;
             try {
-                var req=(HttpWebRequest)WebRequest.Create("https://raw.githubusercontent.com/henrycraythorne/RDPGuard/main/version.txt");
-                req.Timeout=12000; req.ReadWriteTimeout=10000; req.AllowAutoRedirect=false;
-                req.UserAgent="RDPGuard-VersionCheck"; req.UseDefaultCredentials=false;
-                using(var res=(HttpWebResponse)req.GetResponse())
-                using(var reader=new StreamReader(res.GetResponseStream())) {
-                    if(res.StatusCode!=HttpStatusCode.OK) throw new IOException();
-                    var buf=new char[65]; int n=reader.ReadBlock(buf,0,65);
-                    if(n>=65) throw new FormatException();
-                    status=CompareVersion(new string(buf,0,n));
-                }
+                status=CompareVersion(FetchLatest().ToString());
             } catch(Exception ex) { status="Update check failed ("+ex.GetType().Name+")"; }
             try {
                 File.WriteAllText("UpdateStatus.txt",status+"   |   "+DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm")+" UTC");
@@ -85,3 +93,4 @@ partial class Guard {
         Console.WriteLine("Passed version checks and manager add, conflict and removal tests.");
     }
 }
+

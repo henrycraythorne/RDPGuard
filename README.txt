@@ -1,4 +1,4 @@
-RdpGuard 3.0 | Windows Server x64
+RdpGuard 3.1 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -44,7 +44,7 @@ Desktop manager and updates
 Open RDPGuard Manager from the desktop as administrator. Add or remove
 individual addresses in Blocked and Allowed. Close the manager before
 upgrading. The status line shows the last startup or hourly GitHub version
-check. To apply updates, rerun the deployment command in README.md.
+check. Click Check for updates to install a newer version immediately.
 
 Operation
 ---------
@@ -112,5 +112,6 @@ References
 https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625
 https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-set
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
+
 
 

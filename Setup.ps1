@@ -8,9 +8,17 @@ $exe=Join-Path $dir 'RdpGuard.exe'
 $service=Get-CimInstance Win32_Service -Filter "Name='RdpGuard'"
 $desktop=[Environment]::GetFolderPath('CommonDesktopDirectory')
 $shortcut=Join-Path $desktop 'RDPGuard Manager.lnk'
+$installedFiles=New-Object 'System.Collections.Generic.List[string]'
 function Install-Manager {
     $manager=Join-Path $dir 'Manager.exe'
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Manager.exe') -Destination $manager -Force
+    foreach ($file in 'Manager.exe','Deploy.ps1') {
+        $target=Join-Path $dir $file
+        $staged=$target+'.next'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $staged -Force
+        if (Test-Path -LiteralPath $target) { [IO.File]::Replace($staged,$target,($target+'.previous')) }
+        else { [IO.File]::Move($staged,$target) }
+        $installedFiles.Add($target)
+    }
     if (!(Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Path $desktop | Out-Null }
     $shell=New-Object -ComObject WScript.Shell
     $link=$shell.CreateShortcut($shortcut)
@@ -68,14 +76,21 @@ if ($service) {
     try {
         [IO.File]::Replace($stage,$exe,$backup)
         $replaced=$true
+        Install-Manager
         Start-Service RdpGuard
+        Start-Sleep -Seconds 2
+        if ((Get-Service RdpGuard).Status -ne 'Running') { throw 'Service did not remain running.' }
     } catch {
+        if ($replaced -and (Get-Service RdpGuard).Status -ne 'Stopped') { Stop-Service RdpGuard }
+        foreach ($target in $installedFiles) {
+            if (Test-Path -LiteralPath ($target+'.previous')) { Copy-Item -LiteralPath ($target+'.previous') -Destination $target -Force }
+            else { Remove-Item -LiteralPath $target -Force }
+        }
         if ($replaced) { Copy-Item -LiteralPath $backup -Destination $exe -Force }
         Start-Service RdpGuard
         throw
     }
     Invoke-ServiceCommand description RdpGuard 'Monitors Security 4625 failures and blocks all inbound and outbound protocols for listed IPs.'
-    Install-Manager
     Start-Sleep -Seconds 5
     Get-Service RdpGuard
     Get-Content (Join-Path $dir 'Guard.log') -Tail 5
@@ -117,5 +132,6 @@ Start-Sleep -Seconds 5
 Get-Service RdpGuard
 Write-Host "Installed in $dir. Check Guard.log for monitoring and firewall errors."
 Get-Content (Join-Path $dir 'Guard.log') -Tail 5
+
 
 

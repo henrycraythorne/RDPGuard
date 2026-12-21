@@ -33,9 +33,40 @@ class Manager : Form {
         PanelFor(0,20,Color.FromArgb(170,49,53));
         PanelFor(1,362,Color.FromArgb(12,113,87));
         note=Caption("Allowed addresses take priority. Changes normally apply in a few seconds.",20,408,664,46,10,false,ink);
-        update=Caption("",20,458,664,30,9,false,ink);
+        update=Caption("",20,449,486,48,9,false,ink);
+        ActionButton("Check for updates",514,456,170,blue,CheckNow);
         timer.Tick+=delegate { Reload(); }; Shown+=delegate { Reload(); timer.Start(); };
         FormClosed+=delegate { timer.Dispose(); };
+    }
+    async void CheckNow(object sender,EventArgs args) {
+        var button=(Button)sender;
+        button.Enabled=false; button.Text="Checking...";
+        note.Text="Checking GitHub. A newer version will install immediately.";
+        try {
+            Version latest=await System.Threading.Tasks.Task.Run(()=>Guard.FetchLatest());
+            if(IsDisposed) return;
+            if(latest<=Guard.Current) {
+                note.Text="No newer version available.";
+                File.WriteAllText("UpdateStatus.txt","Up to date   |   "+DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm")+" UTC");
+                Reload();
+                return;
+            }
+            string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Deploy.ps1");
+            if(!File.Exists(script)) throw new FileNotFoundException("Missing Deploy.ps1. Reinstall using the GitHub Pages command.");
+            var start=new System.Diagnostics.ProcessStartInfo {
+                FileName=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments="-NoProfile -ExecutionPolicy Bypass -File \""+script+"\" -ManagerPid "+System.Diagnostics.Process.GetCurrentProcess().Id+" -ExpectedVersion "+latest,
+                UseShellExecute=false, CreateNoWindow=true
+            };
+            using(var updater=System.Diagnostics.Process.Start(start)) {
+                if(updater==null) throw new Exception("Unable to start the updater.");
+            }
+            Close();
+        } catch(Exception ex) {
+            if(!IsDisposed) note.Text="Update failed: "+ex.Message;
+        } finally {
+            if(!IsDisposed) { button.Text="Check for updates"; button.Enabled=true; }
+        }
     }
     void PanelFor(int i,int x,Color color) {
         titles[i]=Caption("",x,88,322,32,12,true,color);
@@ -82,3 +113,4 @@ class Manager : Form {
         Application.Run(new Manager());
     }
 }
+
