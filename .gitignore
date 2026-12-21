@@ -1,0 +1,10 @@
+*.exe
+*.log
+*.zip
+*.tmp
+*.lock
+*.ico
+History.xml
+BlockedIPs.txt
+TrustedIPs.txt
+UpdateStatus.txt
