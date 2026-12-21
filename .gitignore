@@ -11,3 +11,4 @@ UpdateStatus.txt
 *.dpapi*
 *.previous
 *.next
+Import.pending

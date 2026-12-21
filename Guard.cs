@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.2.2.0")]
+[assembly: System.Reflection.AssemblyVersion("3.2.3.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -350,12 +350,15 @@ partial class Guard : ServiceBase {
             File.WriteAllText(Block,"192.0.2.1\n");
             File.WriteAllText(Trust,"8.8.8.8\n");
             var sample=new HashSet<string>{"8.8.8.8","9.9.9.9"};
-            Check(ImportIPs(sample)==1 && ImportIPs(sample)==0);
+            InstallImport(delegate { throw new IOException("Simulated offline installation"); },false);
+            Check(File.Exists(PendingImport) && Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1"}));
+            InstallImport(()=>sample,false);
+            Check(!File.Exists(PendingImport) && ImportIPs(sample)==0);
             Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","9.9.9.9"}));
-            Console.WriteLine("Passed historical checkpoint migration, trusted import, local preservation and duplicate import.");
+            Console.WriteLine("Passed offline retry, historical checkpoint migration, trusted import, local preservation and duplicate import.");
         } finally {
             Directory.SetCurrentDirectory(cwd);
-            foreach(string f in new[]{State,Block,Trust,"Lists.lock"}) File.Delete(Path.Combine(tmp,f));
+            foreach(string f in new[]{State,Block,Trust,"Lists.lock",PendingImport,"Guard.log"}) File.Delete(Path.Combine(tmp,f));
             Directory.Delete(tmp);
         }
         Probe("Application");
@@ -367,17 +370,13 @@ partial class Guard : ServiceBase {
     static void Main(string[] args) {
         if(args.Contains("--test")) { Test(); return; }
         Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
-        if(args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
+        if(args.Contains("--install-import") || args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
             try { SharingCommand(args[0]); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode=1; }
             return;
         }
         if(args.Contains("--validate") || args.Contains("--probe")) {
             try {
-                if(args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
-            try { SharingCommand(args[0]); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode=1; }
-            return;
-        }
-        if(args.Contains("--validate")) {
+                if(args.Contains("--validate")) {
                     Parse(File.ReadAllText(Block)); Parse(File.ReadAllText(Trust)); History.Load();
                 }
                 TestRules();
@@ -394,13 +393,3 @@ partial class Guard : ServiceBase {
         Run(new Guard { ServiceName="RdpGuard" });
     }
 }
-
-
-
-
-
-
-
-
-
-

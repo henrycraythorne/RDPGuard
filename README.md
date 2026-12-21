@@ -1,4 +1,4 @@
-# RDPGuard 3.2.2
+# RDPGuard 3.2.3
 
 A Windows service and desktop manager for blocking repeated failed logons.
 Five failures from one address within ten minutes trigger inbound and outbound
@@ -17,14 +17,14 @@ irm https://henrycraythorne.github.io/RDPGuard/ | iex
 
 This runs current main as administrator. It downloads a source snapshot,
 builds both executables locally, runs the included tests and starts setup.
-Existing installations retain both lists, logon mode and history. To install
+Setup runs without prompts. New installations count types 3 and 10. To count only type 10 on a new server, use the extracted package with `.\Setup.ps1 -Type10Only`. Upgrades keep existing detection, trust, history and publishing settings. To install
 offline, extract the repository ZIP and run Install.cmd as administrator.
 Uninstall.cmd removes the service, its firewall rules and the shortcut,
 leaving the lists, files and auditing configuration in place.
 
 ## Prevent lockouts
 
-Enter a trusted management IP on first install. Check NAT, gateways and
+Before remote deployment, put management IPs in `%ProgramFiles%\RdpGuard\TrustedIPs.txt` (one per line). Setup keeps this file. No management IP is trusted automatically. Check NAT, gateways and
 shared infrastructure before enabling blocks. The first 3.2 scan includes the **entire retained Security log**. Security event 4625 type 10 is counted. Including
 type 3 (default) covers many Network Level Authentication failures but can
 also count SMB or other network failures. Records without usable source IPs
@@ -42,17 +42,17 @@ A large backfill can delay live processing. Watch Guard.log for completion.
 
 **Review TrustedIPs.txt before upgrading.** Formerly removed addresses can
 qualify again on this first scan. An old IP may have a different owner today.
-After migration, local removals survive restarts. New failures can block again.
+After migration, local removals survive normal service restarts. New failures can block again.
 Do not delete History.xml unless you intend to repeat the scan.
 
 ## Shared GitHub blocklist
 
 [View the public list](https://github.com/henrycraythorne/RDPGuard/blob/blocklist/shared.txt).
-Interactive setup asks two independent questions. Both default to No.
+Every installation and upgrade automatically imports the published list. Setup never asks for a token. New installations do not publish unless configured separately.
 
 * **Import** merges a snapshot into local blocks, skipping trusted addresses.
   Reading requires internet access and no token. Local lists are preserved.
-  There is no automatic subscription. Explicitly importing again can restore
+  If the import fails, local protection continues and the service retries every five minutes until successful. There is no ongoing subscription. Upgrading or importing again can restore
   local removals. Add permanent exemptions to Allowed.
 * **Publish** merges eligible public addresses from all participating servers
   into shared.txt on the blocklist branch. This includes manually blocked IPs.
@@ -106,8 +106,3 @@ version in Guard.cs together for releases. Unversioned commits do not trigger al
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
-
-
-
-
-

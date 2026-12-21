@@ -1,4 +1,4 @@
-RDPGuard 3.2.2 | Windows Server x64
+RDPGuard 3.2.3 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -21,27 +21,26 @@ Extract the whole ZIP to a local directory under administrator control.
 Right-click Install.cmd and choose Run as administrator. On Server Core,
 run Install.cmd from an elevated command prompt in the extracted folder.
 
-Keep console or out-of-band access available. Enter a trusted management IP
-as the server sees it. A shared NAT address or gateway can represent many
-users. The first scan includes the entire retained Security log. Do not test from
-your only administrative connection.
+Setup runs unattended from an elevated 64-bit session. Keep console access
+available. Before remote installation, create or update the trusted list at
+%ProgramFiles%\RdpGuard\TrustedIPs.txt with one management IP per line.
+Setup trusts no IP automatically. The first scan covers all retained events.
 
-The installer offers two detection modes. Enter Y (default) to count Security
-event 4625 logon types 10 and 3. This covers remote interactive failures and
-network failures often seen with NLA. Type 3 also includes non-RDP services
-such as SMB. Enter N for type 10 only, which may miss NLA failures. Neither
-choice can identify attempts if Windows records no matching event or no
-usable source IP. Each event counts once, across all usernames. An RDP
-client can generate more than one event per user action.
+New installs count Security 4625 types 10 and 3, including non-RDP network
+failures such as SMB. Run .\Setup.ps1 -Type10Only for type 10 alone, which
+may miss NLA failures. Upgrades keep the current logon mode.
 
 Setup checks read access, enables Audit Logon failure auditing, and registers
 RdpGuard as an automatic LocalSystem service with restart on failure. It
 does not open any ports or turn on disabled firewall profiles. Domain policy
 may override auditing or ignore local firewall rules.
 
-Optional sharing
+GitHub sharing
 ----------------
-Setup can merge the GitHub list once and configure public sharing separately.
+Setup merges the shared list on every install and upgrade. Trusted IPs are
+skipped. Failed imports retry every five minutes until successful. Setup does
+not ask about publishing. Existing publisher settings are retained. Use
+Allowed for permanent exceptions as upgrades may restore removed shared IPs.
 Review README.md for the token permissions, privacy implications, manual
 import and configuration after a GUI upgrade. No publisher is enabled
 without a locally supplied token. Unblocking stays local.
@@ -121,9 +120,3 @@ References
 https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625
 https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-set
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
-
-
-
-
-
-

@@ -1,6 +1,8 @@
 #Requires -RunAsAdministrator
 #Requires -Version 5.1
-param([switch]$Remove,[switch]$AskSharing)
+param([switch]$Remove,[switch]$AskSharing,[switch]$Type10Only)
+# Older Deploy.ps1 versions pass -AskSharing. Accept it without prompting.
+$ConfirmPreference='None'
 $ErrorActionPreference='Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in 64-bit Windows PowerShell.' }
 $dir=Join-Path $env:ProgramFiles 'RdpGuard'
@@ -46,22 +48,11 @@ function Install-Manager {
     $link.Save()
     Write-Host "Installed $shortcut"
 }
-function Set-SharedListOptions {
-    Write-Host 'GitHub sharing is optional. Trusted addresses override imports.'
-    if ((Read-Host 'Merge the GitHub public IP list into local blocks now? [y/N]') -eq 'y') {
-        & $exe --import
-        if ($LASTEXITCODE) { Write-Warning 'Import failed. Local monitoring remains available. Retry with RdpGuard.exe --import.' }
-    }
-    if (Test-Path (Join-Path $dir 'GitHub.dpapi')) {
-        Write-Host 'Existing publisher configuration retained.'
-        return
-    }
-    Write-Warning 'Publishing adds eligible public IPs, including manual blocks, to permanent public Git history.'
-    Write-Host 'Use a fine-grained token for henrycraythorne/RDPGuard only, Contents read and write.'
-    if ((Read-Host 'Enable automatic publishing from this server? [y/N]') -eq 'y') {
-        & $exe --configure
-        if ($LASTEXITCODE) { Write-Warning 'Publishing setup failed. Retry with RdpGuard.exe --configure.' }
-    }
+function Import-PublishedBlocks {
+    # Run before the first service start, or against the validated upgrade binary.
+    param([string]$Binary)
+    & $Binary --install-import
+    if ($LASTEXITCODE) { throw 'Could not import the shared blocklist or schedule a retry.' }
 }
 function Invoke-ServiceCommand {
     & "$env:windir\System32\sc.exe" @args
@@ -109,6 +100,7 @@ if ($service) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'RdpGuard.exe') -Destination $stage -Force
     & $stage --validate
     if ($LASTEXITCODE) { throw 'Validation failed. Existing service unchanged.' }
+    Import-PublishedBlocks $stage
     Stop-Service RdpGuard -ErrorAction Stop
     $replaced=$false
     try {
@@ -129,35 +121,26 @@ if ($service) {
         throw
     }
     Invoke-ServiceCommand description RdpGuard 'Monitors Security 4625 failures and blocks all inbound and outbound protocols for listed IPs.'
-    if ($AskSharing) { Set-SharedListOptions }
+
     Start-Sleep -Seconds 5
     Get-Service RdpGuard
-    Get-Content (Join-Path $dir 'Guard.log') -Tail 5
+    if (Test-Path (Join-Path $dir 'Guard.log')) { Get-Content (Join-Path $dir 'Guard.log') -Tail 5 }
     exit 0
 }
 Write-Host 'The first scan includes ALL retained Security log failures. Keep console access available.'
 Write-Host 'Type 3 covers NLA failures and may count SMB or other network failures.'
-$mode=Read-Host 'Include type 3 alongside type 10? [Y/n]'
-if ($mode -notin '','Y','N') { throw 'Use Y or N' }
 $command='"'+$exe+'"'
-if ($mode -ne 'N') { $command+=' --network' }
+if (!$Type10Only) { $command+=' --network' }
 foreach ($file in 'BlockedIPs.txt','TrustedIPs.txt') {
     $path=Join-Path $dir $file
     if (!(Test-Path $path)) { Set-Content -LiteralPath $path -Encoding ascii -Value '# One exact IPv4 or IPv6 address per line' }
-}
-$trusted=Join-Path $dir 'TrustedIPs.txt'
-$ip=Read-Host 'Trusted management IP as seen by this server (Enter to skip)'
-if ($ip) {
-    $address=[ipaddress]::Parse($ip.Trim())
-    if ([ipaddress]::IsLoopback($address) -or $address.ToString() -match '%|^(::|0\.0\.0\.0)$') { throw 'Invalid management address' }
-    [IO.File]::AppendAllText($trusted, "`r`n$address`r`n")
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'RdpGuard.exe') -Destination $exe -Force
 & $exe --validate
 if ($LASTEXITCODE) { throw 'Check the list files and firewall access.' }
 & "$env:windir\System32\auditpol.exe" /set '/subcategory:{0CCE9215-69AE-11D9-BED3-505054503030}' /failure:enable
 if ($LASTEXITCODE) { throw 'Cannot enable failed logon auditing' }
-Set-SharedListOptions
+Import-PublishedBlocks $exe
 New-Service -Name RdpGuard -BinaryPathName $command -StartupType Automatic -DependsOn EventLog,MpsSvc | Out-Null
 try {
     Invoke-ServiceCommand description RdpGuard 'Monitors Security 4625 failures and blocks all inbound and outbound protocols for listed IPs.'
@@ -171,9 +154,4 @@ Install-Manager
 Start-Sleep -Seconds 5
 Get-Service RdpGuard
 Write-Host "Installed in $dir. Check Guard.log for monitoring and firewall errors."
-Get-Content (Join-Path $dir 'Guard.log') -Tail 5
-
-
-
-
-
+if (Test-Path (Join-Path $dir 'Guard.log')) { Get-Content (Join-Path $dir 'Guard.log') -Tail 5 }

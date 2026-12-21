@@ -28,15 +28,13 @@ try {
     $version=[version](Get-Content -LiteralPath (Join-Path $root 'version.txt') -Raw).Trim()
     if ($ManagerPid -and $version -ne $ExpectedVersion) { throw 'GitHub version changed during download. Please retry.' }
     $ps="$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"
-    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Build.ps1')
+    & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Build.ps1')
     if ($LASTEXITCODE) { throw 'Compilation or self-test failed.' }
     foreach ($file in 'Manager.exe','RdpGuard.exe') {
         $actual=[version](Get-Item (Join-Path $root $file)).VersionInfo.FileVersion
         if ($actual.ToString(3) -ne $version.ToString()) { throw "Unexpected version in $file" }
     }
-    $options=@()
-    if (!$ManagerPid) { $options+='-AskSharing' }
-    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Setup.ps1') @options
+    & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Setup.ps1')
     if ($LASTEXITCODE) { throw 'RDPGuard setup failed. Check service status and Guard.log.' }
     if ($ManagerPid) { Add-Content (Join-Path $installed 'Update.log') "Installed $version" }
 } catch {
@@ -52,10 +50,8 @@ try {
     }
     if ($ManagerPid) {
         if ($failure) {
-            Add-Type -AssemblyName System.Windows.Forms
-            [void][Windows.Forms.MessageBox]::Show($failure,'RDPGuard update failed')
+            Add-Content (Join-Path $installed 'Update.log') "Update failed: $failure"
         }
         if (Test-Path -LiteralPath $manager) { Start-Process -FilePath $manager -WorkingDirectory $installed -WindowStyle Normal }
     }
 }
-

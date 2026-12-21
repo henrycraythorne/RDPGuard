@@ -112,7 +112,26 @@ partial class Guard {
         DecodeList(Request(token,null),out sha);
         StoreKey(token);
     }
+    const string PendingImport="Import.pending";
+    static HashSet<string> ReadPublicList() {
+        string sha;
+        return DecodeList(Request(null,null),out sha);
+    }
+    static void InstallImport(Func<HashSet<string>> download,bool report=true) {
+        string message;
+        try {
+            int count=ImportIPs(download());
+            File.Delete(PendingImport);
+            message="Shared list imported. New local blocks: "+count;
+        } catch(Exception ex) {
+            File.WriteAllText(PendingImport,DateTime.UtcNow.ToString("o"));
+            message="Shared import deferred ("+ex.GetType().Name+"). Local monitoring continues. Will retry in five minutes.";
+        }
+        if(report) Console.WriteLine(message);
+        Log(message);
+    }
     static void SharingCommand(string command) {
+        if(command=="--install-import") { InstallImport(ReadPublicList); return; }
         if(command=="--disable-sharing") { DisableSharing(); Console.WriteLine("Publishing disabled."); return; }
         string token=null;
         if(command=="--configure") {
@@ -131,16 +150,20 @@ partial class Guard {
             Console.WriteLine("Publishing configured. Check Guard.log after the first write.");
             return;
         }
-        string sha;
-        var shared=DecodeList(Request(null,null),out sha);
+        var shared=ReadPublicList();
         Console.WriteLine("Shared public IPs: "+shared.Count);
-        if(command=="--import") Console.WriteLine("New local blocks: "+ImportIPs(shared));
+        if(command=="--import") {
+            Console.WriteLine("New local blocks: "+ImportIPs(shared));
+            File.Delete(PendingImport);
+        }
     }
     void PublishLoop() {
         HashSet<string> sent=null;
         DateTime next=DateTime.MinValue;
         do {
             try {
+                if(File.Exists(PendingImport) && File.GetLastWriteTimeUtc(PendingImport)<=DateTime.UtcNow.AddMinutes(-5))
+                    InstallImport(ReadPublicList);
                 if(!File.Exists(KeyFile)) { sent=null; continue; }
                 HashSet<string> local;
                 using(ListLock()) local=Eligible(ListIPs(false),ListIPs(true));
@@ -182,5 +205,3 @@ partial class Guard {
         Console.WriteLine("Passed public IP filtering, trust exclusions, merging and duplicate suppression.");
     }
 }
-
-

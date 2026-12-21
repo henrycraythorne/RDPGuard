@@ -1,4 +1,3 @@
 @echo off
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0Setup.ps1" -Remove
-if errorlevel 1 echo Operation failed. Check errors above and run as administrator.
-pause
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0Setup.ps1" -Remove
+exit /b %ERRORLEVEL%
