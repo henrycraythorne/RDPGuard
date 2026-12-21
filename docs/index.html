@@ -1,0 +1,9 @@
+# <pre>RDPGuard | Run in Windows PowerShell as Administrator
+# irm https://henrycraythorne.github.io/RDPGuard/ | iex
+& {
+    $ErrorActionPreference = 'Stop'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $script = Invoke-RestMethod 'https://raw.githubusercontent.com/henrycraythorne/RDPGuard/main/Deploy.ps1'
+    & ([scriptblock]::Create($script))
+}
+# </pre>
