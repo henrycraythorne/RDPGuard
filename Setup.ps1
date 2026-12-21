@@ -6,8 +6,19 @@ if (![Environment]::Is64BitProcess) { throw 'Run in 64-bit Windows PowerShell.' 
 $dir=Join-Path $env:ProgramFiles 'RdpGuard'
 $exe=Join-Path $dir 'RdpGuard.exe'
 $service=Get-CimInstance Win32_Service -Filter "Name='RdpGuard'"
-$desktop=[Environment]::GetFolderPath('CommonDesktopDirectory')
-$shortcut=Join-Path $desktop 'RDPGuard Manager.lnk'
+
+$desktop=[Environment]::GetFolderPath('DesktopDirectory','DoNotVerify')
+$publicDesktop=[Environment]::GetFolderPath('CommonDesktopDirectory','DoNotVerify')
+function Remove-ManagerShortcut([string]$folder) {
+    if (!$folder) { return }
+    $path=Join-Path $folder 'RDPGuard Manager.lnk'
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $shell=New-Object -ComObject WScript.Shell
+        if ($shell.CreateShortcut($path).TargetPath -eq (Join-Path $dir 'Manager.exe')) {
+            Remove-Item -LiteralPath $path -Force
+        }
+    }
+}
 $installedFiles=New-Object 'System.Collections.Generic.List[string]'
 function Install-Manager {
     $manager=Join-Path $dir 'Manager.exe'
@@ -19,6 +30,12 @@ function Install-Manager {
         else { [IO.File]::Move($staged,$target) }
         $installedFiles.Add($target)
     }
+    Remove-ManagerShortcut $publicDesktop
+    if (!$desktop -or $desktop -eq $publicDesktop -or [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) {
+        Write-Warning "No private administrator desktop available. Open $manager directly."
+        return
+    }
+    $shortcut=Join-Path $desktop 'RDPGuard Manager.lnk'
     if (!(Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Path $desktop | Out-Null }
     $shell=New-Object -ComObject WScript.Shell
     $link=$shell.CreateShortcut($shortcut)
@@ -56,7 +73,8 @@ if ($Remove) {
         Stop-Service RdpGuard
         Invoke-ServiceCommand delete RdpGuard
     }
-    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    Remove-ManagerShortcut $desktop
+    Remove-ManagerShortcut $publicDesktop
     $secret=Join-Path $dir 'GitHub.dpapi'
     if (Test-Path -LiteralPath $secret) { Remove-Item -LiteralPath $secret -Force }
     Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq 'RdpGuard.Local.1' | Remove-NetFirewallRule
@@ -154,6 +172,7 @@ Start-Sleep -Seconds 5
 Get-Service RdpGuard
 Write-Host "Installed in $dir. Check Guard.log for monitoring and firewall errors."
 Get-Content (Join-Path $dir 'Guard.log') -Tail 5
+
 
 
 

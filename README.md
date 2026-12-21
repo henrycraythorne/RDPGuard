@@ -1,4 +1,4 @@
-# RDPGuard 3.2
+# RDPGuard 3.2.1
 
 A Windows service and desktop manager for blocking repeated failed logons.
 Five failures from one address within ten minutes trigger inbound and outbound
@@ -89,6 +89,8 @@ Review third-party submissions and shared infrastructure before importing.
 
 ## Manage addresses
 
+Setup places the shortcut on the desktop of the administrator running setup.
+Upgrades remove the legacy Public Desktop shortcut. SYSTEM installs skip shortcut creation.
 Open **RDPGuard Manager** on the desktop and approve elevation. Enter an
 exact IPv4 or IPv6 address in Blocked or Allowed, then confirm. Select a row
 and click **Remove selected** to remove it. To move an IP, remove it from
@@ -103,5 +105,6 @@ version in Guard.cs together for releases. Unversioned commits do not trigger al
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
+
 
 
