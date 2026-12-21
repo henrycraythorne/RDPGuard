@@ -27,7 +27,8 @@ class Manager : Form {
         Font=new Font("Segoe UI",10); BackColor=Color.FromArgb(244,247,251);
         ClientSize=new Size(704,500); FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         Caption("RDPGuard",20,10,168,40,19,true,ink);
-        service=Caption("",195,15,370,34,10,true,ink);
+        service=Caption("",195,15,194,34,10,true,ink);
+        ActionButton("GitHub publishing",392,14,168,ink,Publishing);
         ActionButton("Refresh",570,14,114,blue,delegate { Reload(); });
         Caption("5 failures in 10 minutes    /    All ports and protocols    /    Both directions",22,52,660,26,10,false,ink);
         PanelFor(0,20,Color.FromArgb(170,49,53));
@@ -37,6 +38,49 @@ class Manager : Form {
         ActionButton("Check for updates",514,456,170,blue,CheckNow);
         timer.Tick+=delegate { Reload(); }; Shown+=delegate { Reload(); timer.Start(); };
         FormClosed+=delegate { timer.Dispose(); };
+    }
+    void Publishing(object sender,EventArgs args) {
+        using(var dialog=new Form {Text="GitHub publishing",Icon=Icon,Font=Font,BackColor=BackColor,
+            ClientSize=new Size(536,320),FormBorderStyle=FormBorderStyle.FixedDialog,
+            StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}) {
+            var info=new Label {Bounds=new Rectangle(18,14,500,80),ForeColor=ink,
+                Text="Public blocked IPs will be added to GitHub history. Trusted and private addresses are excluded. Select only henrycraythorne/RDPGuard and give Contents read and write access. This also permits code changes."};
+            var link=new LinkLabel {Bounds=new Rectangle(18,99,500,24),Text="Open GitHub to create a fine-grained token",LinkColor=blue};
+            link.LinkClicked+=delegate {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/settings/personal-access-tokens/new?name=RDPGuard%20publisher&target_name=henrycraythorne&expires_in=90&contents=write") { UseShellExecute=true }); }
+                catch { MessageBox.Show(dialog,"Open the token setup link in README.md."); }
+            };
+            var label=new Label {Bounds=new Rectangle(18,130,500,24),Text=Guard.Configured?
+                "Token configured. Paste a replacement to rotate it.":"Paste a token for this server."};
+            var box=new TextBox {Bounds=new Rectangle(18,157,500,28),UseSystemPasswordChar=true,MaxLength=512,AccessibleName="GitHub token"};
+            var status=new Label {Bounds=new Rectangle(18,194,500,62),Text="Stored locally with Windows encryption. Do not share the token.",ForeColor=ink};
+            var save=new Button {Bounds=new Rectangle(327,265,191,36),Text="Save and publish",BackColor=blue,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
+            var disable=new Button {Bounds=new Rectangle(18,265,176,36),Text="Disable publishing",Enabled=Guard.Configured};
+            bool busy=false;
+            dialog.FormClosing+=delegate(object o,FormClosingEventArgs e){ if(busy && e.CloseReason==CloseReason.UserClosing) e.Cancel=true; };
+            disable.Click+=delegate {
+                try { Guard.DisableSharing(); note.Text="Publishing disabled. Revoke unused tokens on GitHub."; dialog.Close(); }
+                catch { status.Text="Could not remove the stored credential. Check local permissions."; }
+            };
+            save.Click+=async delegate {
+                string token=box.Text.Trim(); box.Clear(); box.ClearUndo();
+                busy=true; save.Enabled=disable.Enabled=box.Enabled=false;
+                status.Text="Checking access to the shared list...";
+                try {
+                    await System.Threading.Tasks.Task.Run(()=>Guard.ConfigureSharing(token));
+                    note.Text="Token saved. Read access verified. Check Guard.log after the first upload to confirm write access.";
+                    busy=false; dialog.Close();
+                } catch(ArgumentException) { status.Text="Paste a fine-grained token from GitHub."; }
+                catch { status.Text="Could not verify or store the token. Check GitHub access, the network and local permissions."; }
+                finally {
+                    token=null; busy=false;
+                    if(!dialog.IsDisposed) { save.Enabled=box.Enabled=true; disable.Enabled=Guard.Configured; }
+                }
+            };
+            dialog.Controls.AddRange(new Control[]{info,link,label,box,status,disable,save});
+            dialog.ActiveControl=box;
+            dialog.ShowDialog(this);
+        }
     }
     async void CheckNow(object sender,EventArgs args) {
         var button=(Button)sender;
@@ -113,4 +157,5 @@ class Manager : Form {
         Application.Run(new Manager());
     }
 }
+
 

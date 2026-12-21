@@ -1,4 +1,4 @@
-# RDPGuard 3.2.1
+# RDPGuard 3.2.2
 
 A Windows service and desktop manager for blocking repeated failed logons.
 Five failures from one address within ten minutes trigger inbound and outbound
@@ -61,10 +61,11 @@ Interactive setup asks two independent questions. Both default to No.
   No server names, login names or event details are added to the file.
   GitHub records commit attribution using the token owner's account.
 
-To configure a publisher, create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
+In **RDPGuard Manager > GitHub publishing**, open the token link, select **Only select repositories** and choose **RDPGuard**. Use a unique token name per server. Paste the generated token into the masked field and click **Save and publish**. The link defaults to 90 days. To rotate a token, save its replacement before revoking the old one. **Disable publishing** deletes the stored credential from this server.
+ 
+To configure a publisher, create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new?name=RDPGuard%20publisher&target_name=henrycraythorne&expires_in=90&contents=write)
 with access only to henrycraythorne/RDPGuard and **Contents: Read and write**.
-Use an expiry and a separate token per server. Enter it only at the hidden
-local prompt. This permission can also change source code. Protect main with
+Use an expiry and a separate token per server. Enter it only at the local prompt. This permission can also change source code. Protect main with
 branch rules and limit publishing to trusted servers. Do not share your token.
 The service uses Windows machine DPAPI and restricts the credential file to
 SYSTEM and local administrators. Uninstall deletes the local credential.
@@ -105,6 +106,8 @@ version in Guard.cs together for releases. Unversioned commits do not trigger al
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
+
+
 
 
 

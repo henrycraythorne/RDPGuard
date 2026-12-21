@@ -90,6 +90,8 @@ partial class Guard {
         }
     }
     static void StoreKey(string token) {
+        var principal=new WindowsPrincipal(WindowsIdentity.GetCurrent());
+        if(!principal.IsInRole(WindowsBuiltInRole.Administrator)) throw new UnauthorizedAccessException("Run as administrator to save a token.");
         var acl=new FileSecurity(); acl.SetAccessRuleProtection(true,false);
         foreach(var sid in new[]{WellKnownSidType.LocalSystemSid,WellKnownSidType.BuiltinAdministratorsSid})
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid,null),FileSystemRights.FullControl,AccessControlType.Allow));
@@ -97,11 +99,21 @@ partial class Guard {
         string tmp=KeyFile+"."+Guid.NewGuid().ToString("N");
         using(var file=new FileStream(tmp,FileMode.CreateNew,FileSystemRights.FullControl,FileShare.None,4096,FileOptions.None,acl))
             file.Write(data,0,data.Length);
-        if(File.Exists(KeyFile)) File.Delete(KeyFile);
-        File.Move(tmp,KeyFile);
+        if(File.Exists(KeyFile)) File.Replace(tmp,KeyFile,null);
+        else File.Move(tmp,KeyFile);
+    }
+    internal static bool Configured { get { return File.Exists(KeyFile); } }
+    internal static void DisableSharing() { File.Delete(KeyFile); }
+    internal static void ConfigureSharing(string token) {
+        if(String.IsNullOrWhiteSpace(token) || !token.StartsWith("github_pat_",StringComparison.Ordinal) ||
+            token.Length<=11 || token.Any(c=>!Char.IsLetterOrDigit(c) && c!='_'))
+            throw new ArgumentException("Expected a fine-grained GitHub token.");
+        string sha;
+        DecodeList(Request(token,null),out sha);
+        StoreKey(token);
     }
     static void SharingCommand(string command) {
-        if(command=="--disable-sharing") { File.Delete(KeyFile); Console.WriteLine("Publishing disabled."); return; }
+        if(command=="--disable-sharing") { DisableSharing(); Console.WriteLine("Publishing disabled."); return; }
         string token=null;
         if(command=="--configure") {
             Console.WriteLine("Publishing merges all eligible blocked addresses into PUBLIC Git history.");
@@ -115,14 +127,14 @@ partial class Guard {
             }
             Console.WriteLine();
             token=input.ToString().Trim(); input.Clear();
-            if(!token.StartsWith("github_pat_") || token.Any(c=>!Char.IsLetterOrDigit(c) && c!='_'))
-                throw new ArgumentException("Expected a fine-grained GitHub token.");
+            ConfigureSharing(token);
+            Console.WriteLine("Publishing configured. Check Guard.log after the first write.");
+            return;
         }
         string sha;
-        var shared=DecodeList(Request(token,null),out sha);
+        var shared=DecodeList(Request(null,null),out sha);
         Console.WriteLine("Shared public IPs: "+shared.Count);
         if(command=="--import") Console.WriteLine("New local blocks: "+ImportIPs(shared));
-        if(token!=null) { StoreKey(token); Console.WriteLine("Publishing configured. Check Guard.log after the first write."); }
     }
     void PublishLoop() {
         HashSet<string> sent=null;
@@ -155,6 +167,9 @@ partial class Guard {
         } while(!stop.WaitOne(60000));
     }
     static void TestSharing() {
+        foreach(string bad in new[]{"","github_pat_","wrong format"}) {
+            try { ConfigureSharing(bad); Check(false); } catch(ArgumentException) {}
+        }
         var local=Eligible(new[]{"8.8.8.8","1.1.1.1","10.0.0.5","100.64.0.1","fc00::1","2001:db8::1","fe80::1","192.168.1.1","172.16.1.1","203.0.113.2"},new[]{"1.1.1.1"});
         Check(local.SetEquals(new[]{"8.8.8.8"}) && PublicIP("2606:4700:4700::1111"));
         var js=new JavaScriptSerializer();
@@ -167,3 +182,5 @@ partial class Guard {
         Console.WriteLine("Passed public IP filtering, trust exclusions, merging and duplicate suppression.");
     }
 }
+
+

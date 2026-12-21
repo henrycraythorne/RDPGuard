@@ -1,4 +1,4 @@
-RDPGuard 3.2.1 | Windows Server x64
+RDPGuard 3.2.2 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -121,6 +121,7 @@ References
 https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625
 https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-set
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
+
 
 
 
