@@ -2,7 +2,7 @@ $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
     $compiler="$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-    $common=@('/nologo','/optimize+','/platform:x64','/r:System.ServiceProcess.dll','Guard.cs','Changes.cs')
+    $common=@('/nologo','/optimize+','/platform:x64','/r:System.ServiceProcess.dll','Guard.cs','Changes.cs','Sharing.cs','/r:System.Web.Extensions.dll','/r:System.Security.dll')
     & $compiler /out:RdpGuard.exe @common
     if ($LASTEXITCODE) { throw 'Service build failed' }
     Add-Type -AssemblyName System.Drawing
@@ -13,3 +13,4 @@ try {
     .\RdpGuard.exe --test
     if ($LASTEXITCODE) { throw 'Tests failed' }
 } finally { Pop-Location }
+

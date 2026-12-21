@@ -1,4 +1,4 @@
-# RDPGuard 3.1
+# RDPGuard 3.2
 
 A Windows service and desktop manager for blocking repeated failed logons.
 Five failures from one address within ten minutes trigger inbound and outbound
@@ -25,11 +25,67 @@ leaving the lists, files and auditing configuration in place.
 ## Prevent lockouts
 
 Enter a trusted management IP on first install. Check NAT, gateways and
-shared infrastructure before enabling blocks. The first scan includes the
-previous ten minutes. Security event 4625 type 10 is counted. Including
+shared infrastructure before enabling blocks. The first 3.2 scan includes the **entire retained Security log**. Security event 4625 type 10 is counted. Including
 type 3 (default) covers many Network Level Authentication failures but can
 also count SMB or other network failures. Records without usable source IPs
 cannot trigger a block. Domain policy can override local firewall and audit settings.
+
+## Historical matches
+
+On first install or migration from 3.1, the service reads all available 4625
+events in the active Security channel in record order. Five qualifying failures
+from the same source within any rolling ten-minute window count, even if the
+window ended months ago. The service saves progress and partial windows in
+History.xml. Restarts resume from the saved position, including time offline.
+It cannot recover overwritten records or read separately exported EVTX files.
+A large backfill can delay live processing. Watch Guard.log for completion.
+
+**Review TrustedIPs.txt before upgrading.** Formerly removed addresses can
+qualify again on this first scan. An old IP may have a different owner today.
+After migration, local removals survive restarts. New failures can block again.
+Do not delete History.xml unless you intend to repeat the scan.
+
+## Shared GitHub blocklist
+
+[View the public list](https://github.com/henrycraythorne/RDPGuard/blob/blocklist/shared.txt).
+Interactive setup asks two independent questions. Both default to No.
+
+* **Import** merges a snapshot into local blocks, skipping trusted addresses.
+  Reading requires internet access and no token. Local lists are preserved.
+  There is no automatic subscription. Explicitly importing again can restore
+  local removals. Add permanent exemptions to Allowed.
+* **Publish** merges eligible public addresses from all participating servers
+  into shared.txt on the blocklist branch. This includes manually blocked IPs.
+  Unblocking locally never removes a shared entry. History is public even if
+  an entry is later deleted. Private, reserved and trusted IPs are filtered.
+  No server names, login names or event details are added to the file.
+  GitHub records commit attribution using the token owner's account.
+
+To configure a publisher, create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
+with access only to henrycraythorne/RDPGuard and **Contents: Read and write**.
+Use an expiry and a separate token per server. Enter it only at the hidden
+local prompt. This permission can also change source code. Protect main with
+branch rules and limit publishing to trusted servers. Do not share your token.
+The service uses Windows machine DPAPI and restricts the credential file to
+SYSTEM and local administrators. Uninstall deletes the local credential.
+Revoke unused tokens on GitHub.
+
+After a GUI update, or to change sharing later, run the desired command in
+elevated Windows PowerShell. The GUI upgrade does not prompt for credentials.
+
+```powershell
+Set-Location "$env:ProgramFiles\RdpGuard"
+.\RdpGuard.exe --check-list
+.\RdpGuard.exe --import
+.\RdpGuard.exe --configure
+```
+
+To stop publishing, run ` .\RdpGuard.exe --disable-sharing ` in that directory.
+This does not undo public commits. Configuration checks read access. Check
+Guard.log for the first write. The service checks local changes once per minute,
+reconciles hourly and retries after conflicts or network failures. A failed
+upload does not stop local protection. The shared file has a 1 MB limit.
+Review third-party submissions and shared infrastructure before importing.
 
 ## Manage addresses
 
@@ -41,10 +97,11 @@ a few seconds. Service status indicates whether the process is running.
 See Guard.log for synchronization and monitoring errors.
 
 The service checks [version.txt](version.txt) on main at startup and hourly.
-The manager shows the latest result and UTC time. Hourly checks only notify you. Click **Check for updates** to immediately install a newer version from main. The manager closes during the build, the service restarts, and the manager reopens. The update uses the same GitHub trust as the install command. IP lists stay local. If GitHub is unreachable local blocking continues.
+The manager shows the latest result and UTC time. Hourly checks only notify you. Click **Check for updates** to immediately install a newer version from main. The manager closes during the build, the service restarts, and the manager reopens. The update uses the same GitHub trust as the install command. GitHub publishing is optional. If GitHub is unreachable local blocking continues.
 Maintainers should increment version.txt (major.minor.patch) and the assembly
 version in Guard.cs together for releases. Unversioned commits do not trigger alerts.
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
+
 

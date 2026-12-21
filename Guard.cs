@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.2.0.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -67,7 +67,7 @@ partial class Guard : ServiceBase {
             return true;
         }
         public void Save() {
-            var root=new XElement("History",new XAttribute("cursor",cursor),
+            var root=new XElement("History",new XAttribute("cursor",cursor),new XAttribute("fullScan",1),
                 hits.SelectMany(pair=>pair.Value.Select(t=>new XElement("Hit",new XAttribute("ip",pair.Key),t))));
             root.Save(State+".tmp");
             if(File.Exists(State)) File.Replace(State+".tmp",State,null);
@@ -77,35 +77,86 @@ partial class Guard : ServiceBase {
             var h=new History();
             if(File.Exists(State)) {
                 var root=XElement.Load(State);
+                if((string)root.Attribute("fullScan")!="1") return h;
                 h.cursor=(long)root.Attribute("cursor");
                 foreach(var e in root.Elements("Hit")) h.Hit((string)e.Attribute("ip"),(long)e);
             }
             return h;
         }
     }
-    static bool ReadEvents(History h, HashSet<string> blocked,HashSet<string> trusted,List<string> additions,string channel="Security") {
-        long now=DateTime.UtcNow.Ticks;
+    const string Failure="Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=4625";
+    static long Latest(string channel) {
+        var query=new EventLogQuery(channel,PathType.LogName,"*") { ReverseDirection=true };
+        using(var reader=new EventLogReader(query))
+        using(var e=reader.ReadEvent()) return e==null?0:e.RecordId.Value;
+    }
+    static EventLogReader OpenFailures(string channel,long after,long end) {
+        string xpath="*[System["+Failure+" and EventRecordID > "+after+" and EventRecordID <= "+end+"]]";
+        return new EventLogReader(new EventLogQuery(channel,PathType.LogName,xpath));
+    }
+    static void Probe(string channel) {
+        using(var reader=OpenFailures(channel,0,Math.Max(1,Latest(channel))))
+        using(var e=reader.ReadEvent()) { if(e!=null) Source(e.ToXml()); }
+    }
+    EventLogReader backlog;
+    long until;
+    bool scanning=true;
+    void ClearReader() {
+        if(backlog!=null) backlog.Dispose();
+        backlog=null;
+    }
+    static bool Prune(History h,long reference,HashSet<string> blocked,HashSet<string> trusted) {
         bool changed=false;
         foreach(var ip in h.hits.Keys.ToArray()) {
             var times=h.hits[ip];
-            if(times.RemoveAll(t=>t<now-Window)>0) changed=true;
+            if(times.RemoveAll(t=>t<reference-Window)>0) changed=true;
             if(times.Count==0 || trusted.Contains(ip) || blocked.Contains(ip)) { h.hits.Remove(ip); changed=true; }
         }
-        var records=new List<Tuple<long,long,string>>();
-        var query=new EventLogQuery(channel,PathType.LogName,
-            "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=4625 and TimeCreated[timediff(@SystemTime) <= 600000]]]");
-        query.ReverseDirection=true;
-        using(var reader=new EventLogReader(query)) {
-            while(true) using(var e=reader.ReadEvent()) {
-                if(e==null) break;
-                long id=e.RecordId.Value;
-                if(records.Count==0 && id<h.cursor) h.cursor=0;
-                if(id<=h.cursor) break;
-                records.Add(Tuple.Create(id,e.TimeCreated.Value.ToUniversalTime().Ticks,Source(e.ToXml())));
+        return changed;
+    }
+    bool ReadEvents(History h, HashSet<string> blocked,HashSet<string> trusted,List<string> additions) {
+        long old=h.cursor;
+        if(backlog==null) {
+            until=Latest("Security");
+            if(until<h.cursor) { h.cursor=0; h.hits.Clear(); scanning=true; Log("Security log reset. Rescanning retained records."); }
+            if(until==h.cursor) { scanning=false; return Prune(h,DateTime.UtcNow.Ticks,blocked,trusted) || old!=until; }
+            if(scanning) Log("Scanning Security records after "+h.cursor+" through "+until);
+            // Small live deltas can be read directly from the tail without scanning the whole channel.
+            if(h.cursor>0 && until-h.cursor<=2048) {
+                var recent=new List<Tuple<long,long,string>>();
+                var tail=new EventLogQuery("Security",PathType.LogName,"*") { ReverseDirection=true };
+                using(var reader=new EventLogReader(tail)) {
+                    while(true) using(var e=reader.ReadEvent()) {
+                        if(e==null || e.RecordId.Value<=h.cursor) break;
+                        if(e.RecordId.Value>until || e.Id!=4625 || e.ProviderName!="Microsoft-Windows-Security-Auditing") continue;
+                        recent.Add(Tuple.Create(e.RecordId.Value,e.TimeCreated.Value.ToUniversalTime().Ticks,Source(e.ToXml())));
+                    }
+                }
+                recent.Reverse();
+                Apply(h,blocked,trusted,additions,recent);
+                h.cursor=until;
+                scanning=false;
+                Prune(h,recent.Count==0?0:recent.Last().Item2,blocked,trusted);
+                return true;
             }
+            backlog=OpenFailures("Security",h.cursor,until);
         }
-        records.Reverse();
-        return Apply(h,blocked,trusted,additions,records) || changed;
+        var records=new List<Tuple<long,long,string>>();
+        long reference=0;
+        while(records.Count<1024) using(var e=backlog.ReadEvent()) {
+            if(e==null) { ClearReader(); break; }
+            reference=e.TimeCreated.Value.ToUniversalTime().Ticks;
+            records.Add(Tuple.Create(e.RecordId.Value,reference,Source(e.ToXml())));
+        }
+        bool changed=Apply(h,blocked,trusted,additions,records);
+        if(backlog==null) {
+            h.cursor=until;
+            if(scanning) Log("Retained Security log scanned through "+until);
+            scanning=false;
+            // During catch-up, never discard partial windows based on today's clock.
+            if(Latest("Security")==until) reference=DateTime.UtcNow.Ticks;
+        }
+        return Prune(h,reference,blocked,trusted) || changed || old!=h.cursor;
     }
     static bool Apply(History h,HashSet<string> blocked,HashSet<string> trusted,List<string> additions,IEnumerable<Tuple<long,long,string>> records) {
         bool seen=false;
@@ -206,7 +257,7 @@ partial class Guard : ServiceBase {
             }
             if(changed) history.Save();
         } catch(Exception ex) {
-            history=null; Log("Monitor error: "+ex.Message);
+            ClearReader(); history=null; Log("Monitor error: "+ex.Message);
             blocked=Parse(File.ReadAllText(Block));
         }
         blocked.ExceptWith(trusted);
@@ -223,11 +274,14 @@ partial class Guard : ServiceBase {
     protected override void OnStart(string[] args) {
         var updater=new Thread(new ThreadStart(CheckUpdates)) { IsBackground=true };
         updater.Start();
+        var sharing=new Thread(new ThreadStart(PublishLoop)) { IsBackground=true };
+        sharing.Start();
         worker=new Thread(delegate() {
             Log("Started. Include network logons: "+network);
             do {
                 try { Tick(); } catch(Exception ex) { applied=null; Log("Error: "+ex.Message); }
-            } while(!stop.WaitOne(3000));
+            } while(!stop.WaitOne(backlog==null?3000:20));
+            ClearReader();
         });
         worker.IsBackground=true; worker.Start();
     }
@@ -260,6 +314,7 @@ partial class Guard : ServiceBase {
         Console.WriteLine("Passed in-memory Windows Firewall tests: migration, all protocols, both directions, all profiles and removal.");
     }
     static void Test() {
+        TestSharing();
         TestChanges();
         TestRules();
         string ip="192.0.2.1";
@@ -279,22 +334,31 @@ partial class Guard : ServiceBase {
         string tmp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString())).FullName;
         try {
             Directory.SetCurrentDirectory(tmp);
+            File.WriteAllText(State,"<History cursor=\x002799\x0027 />");
+            Check(History.Load().cursor==0);
             var events=Enumerable.Range(1,10).Select(n=>Tuple.Create((long)n,(long)n,ip)).ToArray();
             var b=new HashSet<string>(); var t=new HashSet<string>(); var a=new List<string>();
             h=new History();
-            Apply(h,b,t,a,events.Take(4)); h.Save(); h=History.Load();
+            Apply(h,b,t,a,events.Take(4)); Prune(h,4,b,t); h.Save(); h=History.Load();
+            Check(h.cursor==4 && h.hits[ip].Count==4);
             Check(a.Count==0);
             Apply(h,b,t,a,events.Take(5)); Check(a.Count==1 && b.Contains(ip)); h.Save();
             b.Clear(); h=History.Load();
             Apply(h,b,t,a,events.Take(9)); Check(b.Count==0);
             Apply(h,b,t,a,events); Check(b.Contains(ip));
             b.Clear(); t.Add(ip); Apply(new History(),b,t,a,events); Check(b.Count==0);
+            File.WriteAllText(Block,"192.0.2.1\n");
+            File.WriteAllText(Trust,"8.8.8.8\n");
+            var sample=new HashSet<string>{"8.8.8.8","9.9.9.9"};
+            Check(ImportIPs(sample)==1 && ImportIPs(sample)==0);
+            Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","9.9.9.9"}));
+            Console.WriteLine("Passed historical checkpoint migration, trusted import, local preservation and duplicate import.");
         } finally {
             Directory.SetCurrentDirectory(cwd);
-            File.Delete(Path.Combine(tmp,State));
+            foreach(string f in new[]{State,Block,Trust,"Lists.lock"}) File.Delete(Path.Combine(tmp,f));
             Directory.Delete(tmp);
         }
-        ReadEvents(new History(),new HashSet<string>(),new HashSet<string>(),new List<string>(),"Application");
+        Probe("Application");
         Check(SameAddresses("2001:db8::1-2001:db8::1","2001:db8::1"));
         Console.WriteLine("Passed event query syntax on Application channel and IPv6 normalization.");
         Console.WriteLine("Passed persistence, deduplication, manual removal, reblocking and trusted IP tests.");
@@ -303,9 +367,17 @@ partial class Guard : ServiceBase {
     static void Main(string[] args) {
         if(args.Contains("--test")) { Test(); return; }
         Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+        if(args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
+            try { SharingCommand(args[0]); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode=1; }
+            return;
+        }
         if(args.Contains("--validate") || args.Contains("--probe")) {
             try {
-                if(args.Contains("--validate")) {
+                if(args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
+            try { SharingCommand(args[0]); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode=1; }
+            return;
+        }
+        if(args.Contains("--validate")) {
                     Parse(File.ReadAllText(Block)); Parse(File.ReadAllText(Trust)); History.Load();
                 }
                 TestRules();
@@ -313,7 +385,7 @@ partial class Guard : ServiceBase {
                 int count=0;
                 foreach(dynamic installed in policy.Rules) if(installed.Grouping==Group) count++;
                 Console.WriteLine("Existing RdpGuard rule count: "+count);
-                ReadEvents(new History(),new HashSet<string>(),new HashSet<string>(),new List<string>());
+                Probe("Security");
                 Console.WriteLine("Security query succeeded.");
             } catch(Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode=1; }
             return;
@@ -322,6 +394,8 @@ partial class Guard : ServiceBase {
         Run(new Guard { ServiceName="RdpGuard" });
     }
 }
+
+
 
 
 

@@ -1,4 +1,4 @@
-RdpGuard 3.1 | Windows Server x64
+RdpGuard 3.2 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -9,7 +9,7 @@ A block now affects ALL server communication with that IP, including DNS,
 file shares and outbound connections. Keep independent console access.
 Run Install.cmd as administrator from a separate extracted folder. It checks
 the existing installation, replaces the service binary and starts it again.
-Lists, history and type 3 detection settings are preserved. The service
+Lists and type 3 settings are preserved. The first 3.2 scan rechecks all retained events. The service
 automatically replaces its old TCP/UDP rules on the first successful sync.
 Check Guard.log and the effective rules below. Do not uninstall first.
 
@@ -23,7 +23,7 @@ run Install.cmd from an elevated command prompt in the extracted folder.
 
 Keep console or out-of-band access available. Enter a trusted management IP
 as the server sees it. A shared NAT address or gateway can represent many
-users. The first scan includes the preceding ten minutes. Do not test from
+users. The first scan includes the entire retained Security log. Do not test from
 your only administrative connection.
 
 The installer offers two detection modes. Enter Y (default) to count Security
@@ -38,6 +38,13 @@ Setup checks read access, enables Audit Logon failure auditing, and registers
 RdpGuard as an automatic LocalSystem service with restart on failure. It
 does not open any ports or turn on disabled firewall profiles. Domain policy
 may override auditing or ignore local firewall rules.
+
+Optional sharing
+----------------
+Setup can merge the GitHub list once and configure public sharing separately.
+Review README.md for the token permissions, privacy implications, manual
+import and configuration after a GUI upgrade. No publisher is enabled
+without a locally supplied token. Unblocking stays local.
 
 Desktop manager and updates
 ---------------------------
@@ -112,6 +119,7 @@ References
 https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625
 https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-set
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
+
 
 
 

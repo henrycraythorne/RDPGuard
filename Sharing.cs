@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Web.Script.Serialization;
+
+partial class Guard {
+    const string KeyFile="GitHub.dpapi";
+    const string Endpoint="https://api.github.com/repos/henrycraythorne/RDPGuard/contents/shared.txt";
+    const string Header="# RDPGuard public blocklist. One public IP address per line.\n";
+    // Conservative exclusions for private, documentation, transition and special-use space.
+    static bool PublicIP(string ip) {
+        string canonical=Address(ip);
+        if(canonical==null) return false;
+        byte[] b=IPAddress.Parse(canonical).GetAddressBytes();
+        if(b.Length==4) {
+            int a=b[0],c=b[1],d=b[2];
+            return !(a==10 || a==127 || (a==100 && c>=64 && c<=127) ||
+                (a==169 && c==254) || (a==172 && c>=16 && c<=31) ||
+                (a==192 && (c==168 || (c==0 && (d==0 || d==2)) ||
+                 (c==88 && d==99) || (c==31 && d==196) || (c==52 && d==193) || (c==175 && d==48))) ||
+                (a==198 && (c==18 || c==19 || (c==51 && d==100))) || (a==203 && c==0 && d==113));
+        }
+        if((b[0]&224)!=32) return false;
+        if(b[0]==32 && (b[1]==2 || (b[1]==1 && (b[2]<=1 || (b[2]==13 && b[3]==184))))) return false;
+        if(b[0]==63 && (b[1]&240)==240) return false;
+        if(b[0]==38 && b[1]==32 && b[2]==0 && b[3]==79 && b[4]==128 && b[5]==0) return false;
+        return true;
+    }
+    static HashSet<string> Eligible(IEnumerable<string> entries,IEnumerable<string> trusted) {
+        return new HashSet<string>(entries.Where(PublicIP).Except(trusted));
+    }
+    static string Request(string token,string body) {
+        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+        var req=(HttpWebRequest)WebRequest.Create(Endpoint+(body==null?"?ref=blocklist":""));
+        req.UserAgent="RDPGuard-SharedList"; req.Accept="application/vnd.github+json";
+        req.AllowAutoRedirect=false; req.Timeout=20000; req.ReadWriteTimeout=20000;
+        if(token!=null) req.Headers[HttpRequestHeader.Authorization]="Bearer "+token;
+        if(body!=null) {
+            req.Method="PUT"; req.ContentType="application/json";
+            byte[] buffer=Encoding.UTF8.GetBytes(body);
+            req.ContentLength=buffer.Length;
+            using(var stream=req.GetRequestStream()) stream.Write(buffer,0,buffer.Length);
+        }
+        using(var res=(HttpWebResponse)req.GetResponse())
+        using(var input=new StreamReader(res.GetResponseStream())) {
+            if(res.StatusCode!=HttpStatusCode.OK && res.StatusCode!=HttpStatusCode.Created)
+                throw new IOException("Unexpected GitHub response.");
+            if(body!=null) return "";
+            var chars=new char[2000000];
+            int n=input.ReadBlock(chars,0,chars.Length);
+            if(n==chars.Length) throw new IOException("GitHub response exceeds limit.");
+            return new string(chars,0,n);
+        }
+    }
+    static HashSet<string> DecodeList(string json,out string sha) {
+        var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
+        sha=(string)data["sha"];
+        if(String.IsNullOrEmpty(sha) || (string)data["encoding"]!="base64") throw new IOException("Unsupported shared list.");
+        var bytes=Convert.FromBase64String((string)data["content"]);
+        var ips=Parse(new UTF8Encoding(false,true).GetString(bytes));
+        if(ips.Any(x=>!PublicIP(x))) throw new IOException("Shared list contains non-public addresses. Import cancelled.");
+        return ips;
+    }
+    static string Merge(string json,HashSet<string> local) {
+        string sha;
+        var shared=DecodeList(json,out sha);
+        if(local.IsSubsetOf(shared)) return null;
+        shared.UnionWith(local);
+        byte[] bytes=Encoding.UTF8.GetBytes(Header+String.Join("\n",shared.OrderBy(x=>x,StringComparer.Ordinal))+"\n");
+        if(bytes.Length>1000000) throw new IOException("Shared list reached the 1 MB upload limit.");
+        return new JavaScriptSerializer().Serialize(new {message="Merge RDPGuard public blocklist",branch="blocklist",
+            sha=sha,content=Convert.ToBase64String(bytes)});
+    }
+    static int ImportIPs(HashSet<string> shared) {
+        using(ListLock()) {
+            var both=Parse(File.ReadAllText(Block)); both.UnionWith(ListIPs(true));
+            var add=shared.Except(both).OrderBy(x=>x).ToArray();
+            if(add.Length>0) {
+                string raw=File.ReadAllText(Block);
+                File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add)+Environment.NewLine);
+                File.Replace(Block+".tmp",Block,null);
+            }
+            return add.Length;
+        }
+    }
+    static void StoreKey(string token) {
+        var acl=new FileSecurity(); acl.SetAccessRuleProtection(true,false);
+        foreach(var sid in new[]{WellKnownSidType.LocalSystemSid,WellKnownSidType.BuiltinAdministratorsSid})
+            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid,null),FileSystemRights.FullControl,AccessControlType.Allow));
+        var data=ProtectedData.Protect(Encoding.UTF8.GetBytes(token),null,DataProtectionScope.LocalMachine);
+        string tmp=KeyFile+"."+Guid.NewGuid().ToString("N");
+        using(var file=new FileStream(tmp,FileMode.CreateNew,FileSystemRights.FullControl,FileShare.None,4096,FileOptions.None,acl))
+            file.Write(data,0,data.Length);
+        if(File.Exists(KeyFile)) File.Delete(KeyFile);
+        File.Move(tmp,KeyFile);
+    }
+    static void SharingCommand(string command) {
+        if(command=="--disable-sharing") { File.Delete(KeyFile); Console.WriteLine("Publishing disabled."); return; }
+        string token=null;
+        if(command=="--configure") {
+            Console.WriteLine("Publishing merges all eligible blocked addresses into PUBLIC Git history.");
+            Console.Write("Paste a fine-grained GitHub token for RDPGuard only (hidden), then Enter: ");
+            var input=new StringBuilder();
+            while(true) {
+                var key=Console.ReadKey(true);
+                if(key.Key==ConsoleKey.Enter) break;
+                if(key.Key==ConsoleKey.Backspace) { if(input.Length>0) input.Length--; }
+                else if(!Char.IsControl(key.KeyChar)) input.Append(key.KeyChar);
+            }
+            Console.WriteLine();
+            token=input.ToString().Trim(); input.Clear();
+            if(!token.StartsWith("github_pat_") || token.Any(c=>!Char.IsLetterOrDigit(c) && c!='_'))
+                throw new ArgumentException("Expected a fine-grained GitHub token.");
+        }
+        string sha;
+        var shared=DecodeList(Request(token,null),out sha);
+        Console.WriteLine("Shared public IPs: "+shared.Count);
+        if(command=="--import") Console.WriteLine("New local blocks: "+ImportIPs(shared));
+        if(token!=null) { StoreKey(token); Console.WriteLine("Publishing configured. Check Guard.log after the first write."); }
+    }
+    void PublishLoop() {
+        HashSet<string> sent=null;
+        DateTime next=DateTime.MinValue;
+        do {
+            try {
+                if(!File.Exists(KeyFile)) { sent=null; continue; }
+                HashSet<string> local;
+                using(ListLock()) local=Eligible(ListIPs(false),ListIPs(true));
+                if(local.Count==0 || (sent!=null && sent.SetEquals(local) && DateTime.UtcNow<next)) continue;
+                string token=Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(KeyFile),null,DataProtectionScope.LocalMachine));
+                for(int attempt=0;attempt<3;attempt++) {
+                    string json=Request(token,null);
+                    using(ListLock()) local=Eligible(ListIPs(false),ListIPs(true));
+                    string body=Merge(json,local);
+                    if(body==null || !File.Exists(KeyFile) || stop.WaitOne(0)) break;
+                    try { Request(token,body); Log("Shared list merged on GitHub."); break; }
+                    catch(WebException ex) {
+                        var res=ex.Response as HttpWebResponse;
+                        if(res==null || res.StatusCode!=HttpStatusCode.Conflict || attempt==2) throw;
+                        res.Dispose();
+                        if(stop.WaitOne(1000)) return;
+                    }
+                }
+                sent=local; next=DateTime.UtcNow.AddHours(1);
+            } catch(WebException ex) {
+                using(var response=ex.Response as HttpWebResponse)
+                    Log("GitHub publishing failed: "+(response==null?ex.Status.ToString():response.StatusCode.ToString())+". Retrying.");
+            } catch(Exception ex) { Log("GitHub publishing failed: "+ex.GetType().Name+". Retrying."); }
+        } while(!stop.WaitOne(60000));
+    }
+    static void TestSharing() {
+        var local=Eligible(new[]{"8.8.8.8","1.1.1.1","10.0.0.5","100.64.0.1","fc00::1","2001:db8::1","fe80::1","192.168.1.1","172.16.1.1","203.0.113.2"},new[]{"1.1.1.1"});
+        Check(local.SetEquals(new[]{"8.8.8.8"}) && PublicIP("2606:4700:4700::1111"));
+        var js=new JavaScriptSerializer();
+        string json=js.Serialize(new {sha="test",encoding="base64",content=Convert.ToBase64String(Encoding.UTF8.GetBytes("9.9.9.9\n"))});
+        var put=js.Deserialize<Dictionary<string,object>>(Merge(json,local));
+        Check((string)put["branch"]=="blocklist" && (string)put["sha"]=="test");
+        put["encoding"]="base64"; string sha;
+        Check(DecodeList(js.Serialize(put),out sha).SetEquals(new[]{"8.8.8.8","9.9.9.9"}));
+        Check(Merge(js.Serialize(put),local)==null);
+        Console.WriteLine("Passed public IP filtering, trust exclusions, merging and duplicate suppression.");
+    }
+}

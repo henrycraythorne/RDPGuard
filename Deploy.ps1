@@ -34,7 +34,9 @@ try {
         $actual=[version](Get-Item (Join-Path $root $file)).VersionInfo.FileVersion
         if ($actual.ToString(3) -ne $version.ToString()) { throw "Unexpected version in $file" }
     }
-    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Setup.ps1')
+    $options=@()
+    if (!$ManagerPid) { $options+='-AskSharing' }
+    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Setup.ps1') @options
     if ($LASTEXITCODE) { throw 'RDPGuard setup failed. Check service status and Guard.log.' }
     if ($ManagerPid) { Add-Content (Join-Path $installed 'Update.log') "Installed $version" }
 } catch {
@@ -56,3 +58,4 @@ try {
         if (Test-Path -LiteralPath $manager) { Start-Process -FilePath $manager -WorkingDirectory $installed -WindowStyle Normal }
     }
 }
+

@@ -8,3 +8,6 @@ History.xml
 BlockedIPs.txt
 TrustedIPs.txt
 UpdateStatus.txt
+*.dpapi*
+*.previous
+*.next
