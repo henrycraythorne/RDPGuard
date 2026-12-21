@@ -1,7 +1,7 @@
-# RDPGuard 3.2.3
+# RDPGuard 3.3.0
 
 A Windows service and desktop manager for blocking repeated failed logons.
-Five failures from one address within ten minutes trigger inbound and outbound
+RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
 Windows Firewall blocks on all protocols and ports. An IP stays blocked until
 removed. Requires x64 Windows Server, .NET Framework 4.8, Windows PowerShell
 5.1, NetSecurity and Windows Defender Firewall. The GUI requires Desktop Experience.
@@ -25,24 +25,22 @@ leaving the lists, files and auditing configuration in place.
 ## Prevent lockouts
 
 Before remote deployment, put management IPs in `%ProgramFiles%\RdpGuard\TrustedIPs.txt` (one per line). Setup keeps this file. No management IP is trusted automatically. Check NAT, gateways and
-shared infrastructure before enabling blocks. The first 3.2 scan includes the **entire retained Security log**. Security event 4625 type 10 is counted. Including
+shared infrastructure before enabling blocks. The first 3.3 scan includes the **entire retained Security log**. Security event 4625 type 10 is counted. Including
 type 3 (default) covers many Network Level Authentication failures but can
 also count SMB or other network failures. Records without usable source IPs
 cannot trigger a block. Domain policy can override local firewall and audit settings.
 
 ## Historical matches
 
-On first install or migration from 3.1, the service reads all available 4625
-events in the active Security channel in record order. Five qualifying failures
-from the same source within any rolling ten-minute window count, even if the
-window ended months ago. The service saves progress and partial windows in
+On first install or migration from any older version, the service reads all available 4625
+events in the active Security channel in record order. Both thresholds apply to historical failures. The service retains up to five outstanding failure times per IP without expiration in
 History.xml. Restarts resume from the saved position, including time offline.
 It cannot recover overwritten records or read separately exported EVTX files.
 A large backfill can delay live processing. Watch Guard.log for completion.
 
 **Review TrustedIPs.txt before upgrading.** Formerly removed addresses can
 qualify again on this first scan. An old IP may have a different owner today.
-After migration, local removals survive normal service restarts. New failures can block again.
+Blocking resets the counter. After migration, unblocking starts a fresh count and survives normal service restarts. Allowed IPs are excluded. A later shared import may restore a public IP.
 Do not delete History.xml unless you intend to repeat the scan.
 
 ## Shared GitHub blocklist
@@ -87,6 +85,16 @@ Guard.log for the first write. The service checks local changes once per minute,
 reconciles hourly and retries after conflicts or network failures. A failed
 upload does not stop local protection. The shared file has a 1 MB limit.
 Review third-party submissions and shared infrastructure before importing.
+
+## Addition times
+
+The Added (server time) column on both lists uses the server time zone shown
+in the manager. It records local list insertion, including the import time for
+shared addresses and the time a historical match was added. Reimporting an
+existing entry leaves its time intact. Older or hand-edited lines without
+timestamps show Unknown. RDPGuard stores the UTC instant as an inline
+`# added=` comment for new entries. Keep it when editing. Shared GitHub
+entries contain only the IP. Audit timestamps in Guard.log remain UTC.
 
 ## Manage addresses
 

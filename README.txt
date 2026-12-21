@@ -1,4 +1,4 @@
-RDPGuard 3.2.3 | Windows Server x64
+RDPGuard 3.3.0 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -9,7 +9,7 @@ A block now affects ALL server communication with that IP, including DNS,
 file shares and outbound connections. Keep independent console access.
 Run Install.cmd as administrator from a separate extracted folder. It checks
 the existing installation, replaces the service binary and starts it again.
-Lists and type 3 settings are preserved. The first 3.2 scan rechecks all retained events. The service
+Lists and type 3 settings are preserved. The first 3.3 scan rechecks all retained events. The service
 automatically replaces its old TCP/UDP rules on the first successful sync.
 Check Guard.log and the effective rules below. Do not uninstall first.
 
@@ -56,10 +56,13 @@ check. Click Check for updates to install a newer version immediately.
 
 Operation
 ---------
-The service scans about every 3 seconds. Five events from one IP within a
-rolling ten minutes trigger inbound and outbound Windows Firewall blocks
+Both lists display the time added on this server in the server time zone.
+RDPGuard stores UTC in # added= comments. Untagged rows show Unknown.
+A block resets the failure count. Unblocked IPs start with a fresh count.
+The first upgrade to 3.3 rescans retained events to rebuild cumulative counts.
+The service scans about every 3 seconds. Five failures from one IP within ten minutes or six failures from that IP over any period trigger inbound and outbound Windows Firewall blocks
 for that remote IP on every port, protocol and profile. This includes TCP,
-UDP and ICMP. Detection is unchanged. Existing connections may persist.
+UDP and ICMP. Existing connections may persist.
 Blocks stay in place until removed or overridden by the trusted list.
 The service checks for firewall drift every minute. Do not edit its rules
 directly or reuse names beginning with RdpGuard. Rules group up to 100 IPs.
@@ -75,7 +78,7 @@ in events and rejected in files.
 
 Save promptly to avoid overwriting a new entry. Keep both files present.
 An invalid entry pauses synchronization until corrected. A removed IP can be
-blocked again after five new events. History.xml tracks recent counts and the
+blocked again once either threshold is met. History.xml tracks counts and the
 Security log cursor across restarts. Leave it intact. Guard.log records UTC
 updates and errors and rotates to Guard.old.log at about 4 MiB.
 

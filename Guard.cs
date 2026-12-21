@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.2.3.0")]
+[assembly: System.Reflection.AssemblyVersion("3.3.0.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -60,14 +60,14 @@ partial class Guard : ServiceBase {
         public bool Hit(string ip,long time) {
             List<long> list;
             if(!hits.TryGetValue(ip,out list)) hits[ip]=list=new List<long>();
-            list.RemoveAll(t=>t<time-Window);
+            // Keep at most five unblocked failures. Only the rolling rule expires.
             list.Add(time);
-            if(list.Count<5) return false;
+            if(list.Count<6 && list.Count(t=>t>=time-Window && t<=time)<5) return false;
             hits.Remove(ip);
             return true;
         }
         public void Save() {
-            var root=new XElement("History",new XAttribute("cursor",cursor),new XAttribute("fullScan",1),
+            var root=new XElement("History",new XAttribute("cursor",cursor),new XAttribute("fullScan",1),new XAttribute("lifetime",1),
                 hits.SelectMany(pair=>pair.Value.Select(t=>new XElement("Hit",new XAttribute("ip",pair.Key),t))));
             root.Save(State+".tmp");
             if(File.Exists(State)) File.Replace(State+".tmp",State,null);
@@ -77,7 +77,7 @@ partial class Guard : ServiceBase {
             var h=new History();
             if(File.Exists(State)) {
                 var root=XElement.Load(State);
-                if((string)root.Attribute("fullScan")!="1") return h;
+                if((string)root.Attribute("lifetime")!="1") return h; // Rebuild once from retained events.
                 h.cursor=(long)root.Attribute("cursor");
                 foreach(var e in root.Elements("Hit")) h.Hit((string)e.Attribute("ip"),(long)e);
             }
@@ -105,21 +105,20 @@ partial class Guard : ServiceBase {
         if(backlog!=null) backlog.Dispose();
         backlog=null;
     }
-    static bool Prune(History h,long reference,HashSet<string> blocked,HashSet<string> trusted) {
+    static bool ResetExempt(History h,HashSet<string> blocked,HashSet<string> trusted) {
+        if(h.hits.Count==0) return false;
         bool changed=false;
-        foreach(var ip in h.hits.Keys.ToArray()) {
-            var times=h.hits[ip];
-            if(times.RemoveAll(t=>t<reference-Window)>0) changed=true;
-            if(times.Count==0 || trusted.Contains(ip) || blocked.Contains(ip)) { h.hits.Remove(ip); changed=true; }
-        }
+        foreach(string ip in trusted) changed |= h.hits.Remove(ip);
+        foreach(string ip in blocked) changed |= h.hits.Remove(ip);
         return changed;
     }
     bool ReadEvents(History h, HashSet<string> blocked,HashSet<string> trusted,List<string> additions) {
         long old=h.cursor;
+        bool reset=ResetExempt(h,blocked,trusted);
         if(backlog==null) {
             until=Latest("Security");
-            if(until<h.cursor) { h.cursor=0; h.hits.Clear(); scanning=true; Log("Security log reset. Rescanning retained records."); }
-            if(until==h.cursor) { scanning=false; return Prune(h,DateTime.UtcNow.Ticks,blocked,trusted) || old!=until; }
+            if(until<h.cursor) { h.cursor=0; scanning=true; Log("Security log reset. Rescanning retained records."); }
+            if(until==h.cursor) { scanning=false; return reset || old!=until; }
             if(scanning) Log("Scanning Security records after "+h.cursor+" through "+until);
             // Small live deltas can be read directly from the tail without scanning the whole channel.
             if(h.cursor>0 && until-h.cursor<=2048) {
@@ -133,19 +132,18 @@ partial class Guard : ServiceBase {
                     }
                 }
                 recent.Reverse();
-                Apply(h,blocked,trusted,additions,recent);
+                bool matched=Apply(h,blocked,trusted,additions,recent);
                 h.cursor=until;
                 scanning=false;
-                Prune(h,recent.Count==0?0:recent.Last().Item2,blocked,trusted);
-                return true;
+                return matched || reset;
             }
             backlog=OpenFailures("Security",h.cursor,until);
         }
         var records=new List<Tuple<long,long,string>>();
-        long reference=0;
+
         while(records.Count<1024) using(var e=backlog.ReadEvent()) {
             if(e==null) { ClearReader(); break; }
-            reference=e.TimeCreated.Value.ToUniversalTime().Ticks;
+            long reference=e.TimeCreated.Value.ToUniversalTime().Ticks;
             records.Add(Tuple.Create(e.RecordId.Value,reference,Source(e.ToXml())));
         }
         bool changed=Apply(h,blocked,trusted,additions,records);
@@ -153,10 +151,9 @@ partial class Guard : ServiceBase {
             h.cursor=until;
             if(scanning) Log("Retained Security log scanned through "+until);
             scanning=false;
-            // During catch-up, never discard partial windows based on today's clock.
-            if(Latest("Security")==until) reference=DateTime.UtcNow.Ticks;
+
         }
-        return Prune(h,reference,blocked,trusted) || changed || old!=h.cursor;
+        return reset || changed || old!=h.cursor;
     }
     static bool Apply(History h,HashSet<string> blocked,HashSet<string> trusted,List<string> additions,IEnumerable<Tuple<long,long,string>> records) {
         bool seen=false;
@@ -250,10 +247,10 @@ partial class Guard : ServiceBase {
                         throw new IOException("Lists edited during scan. Retrying.");
                     using(var writer=new StreamWriter(file,reader.CurrentEncoding)) {
                         writer.WriteLine();
-                        foreach(string ip in additions) writer.WriteLine(ip);
+                        foreach(string ip in additions) writer.WriteLine(Stamped(ip));
                     }
                 }
-                foreach(string ip in additions) Log("Added "+ip+" after five failures");
+                foreach(string ip in additions) Log("Added "+ip+" after reaching the failed logon threshold");
             }
             if(changed) history.Save();
         } catch(Exception ex) {
@@ -336,10 +333,29 @@ partial class Guard : ServiceBase {
             Directory.SetCurrentDirectory(tmp);
             File.WriteAllText(State,"<History cursor=\x002799\x0027 />");
             Check(History.Load().cursor==0);
+            File.WriteAllText(State,"<History cursor='88' fullScan='1'><Hit ip='192.0.2.1'>4</Hit></History>");
+            Check(History.Load().cursor==0);
+            long day=TimeSpan.FromDays(1).Ticks;
+            var spaced=Enumerable.Range(1,6).Select(n=>Tuple.Create((long)n,day*n,ip)).ToArray();
+            var accumulated=new History();
+            var blocks=new HashSet<string>(); var allowed=new HashSet<string>(); var added=new List<string>();
+            Apply(accumulated,blocks,allowed,added,spaced.Take(5));
+            Check(blocks.Count==0 && accumulated.hits[ip].Count==5);
+            accumulated.Save(); accumulated=History.Load();
+            Apply(accumulated,blocks,allowed,added,spaced);
+            Check(added.Count==1 && blocks.Contains(ip) && !accumulated.hits.ContainsKey(ip));
+            blocks.Clear(); accumulated.Save(); accumulated=History.Load();
+            Apply(accumulated,blocks,allowed,added,spaced);
+            Check(blocks.Count==0 && !accumulated.Hit(ip,day*900));
+            allowed.Add(ip); Check(ResetExempt(accumulated,blocks,allowed) && accumulated.hits.Count==0);
+            Check(!accumulated.Hit(ip,1));
+            for(int i=0;i<4;i++) Check(!accumulated.Hit(ip,day+i));
+            Check(accumulated.Hit(ip,day+4));
+            Console.WriteLine("Passed sixth failure across days, restart, old history migration, trust and unblock reset.");
             var events=Enumerable.Range(1,10).Select(n=>Tuple.Create((long)n,(long)n,ip)).ToArray();
             var b=new HashSet<string>(); var t=new HashSet<string>(); var a=new List<string>();
             h=new History();
-            Apply(h,b,t,a,events.Take(4)); Prune(h,4,b,t); h.Save(); h=History.Load();
+            Apply(h,b,t,a,events.Take(4)); ResetExempt(h,b,t); h.Save(); h=History.Load();
             Check(h.cursor==4 && h.hits[ip].Count==4);
             Check(a.Count==0);
             Apply(h,b,t,a,events.Take(5)); Check(a.Count==1 && b.Contains(ip)); h.Save();
@@ -353,7 +369,10 @@ partial class Guard : ServiceBase {
             InstallImport(delegate { throw new IOException("Simulated offline installation"); },false);
             Check(File.Exists(PendingImport) && Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1"}));
             InstallImport(()=>sample,false);
+            var imported=Rows(false).Single(r=>r.Item1=="9.9.9.9");
+            Check(imported.Item2!="Unknown" && Rows(false).Single(r=>r.Item1==ip).Item2=="Unknown");
             Check(!File.Exists(PendingImport) && ImportIPs(sample)==0);
+            Check(Rows(false).Contains(imported));
             Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","9.9.9.9"}));
             Console.WriteLine("Passed offline retry, historical checkpoint migration, trusted import, local preservation and duplicate import.");
         } finally {
@@ -393,3 +412,4 @@ partial class Guard : ServiceBase {
         Run(new Guard { ServiceName="RdpGuard" });
     }
 }
+

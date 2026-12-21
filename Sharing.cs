@@ -83,7 +83,7 @@ partial class Guard {
             var add=shared.Except(both).OrderBy(x=>x).ToArray();
             if(add.Length>0) {
                 string raw=File.ReadAllText(Block);
-                File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add)+Environment.NewLine);
+                File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add.Select(Stamped))+Environment.NewLine);
                 File.Replace(Block+".tmp",Block,null);
             }
             return add.Length;
@@ -205,3 +205,4 @@ partial class Guard {
         Console.WriteLine("Passed public IP filtering, trust exclusions, merging and duplicate suppression.");
     }
 }
+

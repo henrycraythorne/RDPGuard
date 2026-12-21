@@ -88,7 +88,7 @@ $profiles | Format-Table Name,Enabled,AllowLocalFirewallRules
 if ($profiles | Where-Object { !$_.Enabled -or $_.AllowLocalFirewallRules -eq 'False' }) {
     Write-Warning 'A profile is disabled or rejects local rules. Check effective policy before relying on blocks.'
 }
-Write-Warning 'The first 3.2 scan covers the entire retained Security log and may re-block previously removed addresses. Check TrustedIPs.txt.'
+Write-Warning 'The first 3.3 scan covers the entire retained Security log and may re-block previously removed addresses. Check TrustedIPs.txt.'
 Write-Warning 'All blocked IPs will lose inbound and outbound access on ALL protocols and ports. Keep console access available.'
 Write-Warning 'Review shared IPs, gateways and trusted infrastructure. Type 3 also counts non-RDP network failures.'
 if ($service) {
