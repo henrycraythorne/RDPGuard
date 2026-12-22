@@ -85,6 +85,7 @@ partial class Guard {
             var lines=File.ReadAllLines(path).ToList();
             var values=Parse(String.Join("\n",lines));
             if(add) {
+                if(!allow && LocalNetworks.Read().Contains(ip)) throw new InvalidOperationException("This IP is automatically allowed on a local interface.");
                 if(ListIPs(!allow).Contains(ip)) throw new InvalidOperationException("Remove this IP from the other list first.");
                 if(!values.Add(ip)) throw new InvalidOperationException("This address is already listed.");
                 lines.Add(Stamped(ip));

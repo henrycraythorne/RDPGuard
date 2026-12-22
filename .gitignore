@@ -12,3 +12,4 @@ UpdateStatus.txt
 *.previous
 *.next
 Import.pending
+Manager.update

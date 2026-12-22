@@ -1,5 +1,5 @@
 # Run in elevated 64-bit Windows PowerShell 5.1.
-param([int]$ManagerPid=0,[version]$ExpectedVersion)
+param([int]$ManagerPid=0,[version]$ExpectedVersion,[switch]$ReopenOnly,[ValidateRange(0,3)][int]$ViewIndex=0,[switch]$Minimized)
 $ErrorActionPreference='Stop'
 if (![Environment]::Is64BitProcess -or !([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Open 64-bit Windows PowerShell as Administrator.'
@@ -8,6 +8,23 @@ if (![Environment]::Is64BitProcess -or !([Security.Principal.WindowsPrincipal][S
 $work=Join-Path $env:ProgramFiles ('RDPGuard-Setup-'+[guid]::NewGuid().ToString('N'))
 $installed=Join-Path $env:ProgramFiles 'RdpGuard'
 $manager=Join-Path $installed 'Manager.exe'
+if ($ReopenOnly) {
+    # The helper lives outside Manager.exe and holds no executable lock.
+    if ($ManagerPid -le 0) { throw 'Expected the previous manager PID.' }
+    $prior=Get-Process -Id $ManagerPid -ErrorAction SilentlyContinue
+    if ($prior -and !$prior.WaitForExit(30000)) { throw 'Previous manager still running.' }
+    $deadline=[DateTime]::UtcNow.AddMinutes(10)
+    while (Test-Path -LiteralPath (Join-Path $installed 'Manager.update')) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Timed out waiting for setup.' }
+        Start-Sleep -Milliseconds 500
+    }
+    $view=@("$ViewIndex")
+    if ($Minimized) { $view+='--minimized' }
+    if (Test-Path -LiteralPath $manager) {
+        Start-Process -FilePath $manager -ArgumentList $view -WorkingDirectory $installed -WindowStyle Normal
+    }
+    exit 0
+}
 $failure=$null
 $lock=$null
 try {

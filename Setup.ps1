@@ -68,7 +68,7 @@ if ($Remove) {
     Remove-ManagerShortcut $publicDesktop
     $secret=Join-Path $dir 'GitHub.dpapi'
     if (Test-Path -LiteralPath $secret) { Remove-Item -LiteralPath $secret -Force }
-    Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq 'RdpGuard.Local.1' | Remove-NetFirewallRule
+    Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Group -in 'RdpGuard.Local.1','RdpGuard.Ports.1' } | Remove-NetFirewallRule
     Write-Host "Service and local rules removed. Files retained in $dir. Audit policy unchanged."
     exit 0
 }
@@ -77,9 +77,14 @@ if (!(Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
 if ((Get-Item $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected directory link' }
 
 
-if (Get-Process -Name Manager -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $dir 'Manager.exe') }) {
-    throw 'Close RDPGuard Manager before upgrading.'
-}
+# A delete-on-close file signals all 3.4+ manager sessions to restart after setup.
+$gate=[IO.FileStream]::new((Join-Path $dir 'Manager.update'),[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::Read,4096,[IO.FileOptions]::DeleteOnClose)
+try {
+    $deadline=[DateTime]::UtcNow.AddSeconds(35)
+    while (Get-Process -Name Manager -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $dir 'Manager.exe') }) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'An older or busy manager is still open. Close it and retry.' }
+        Start-Sleep -Milliseconds 500
+    }
 if (!(Test-Path (Join-Path $PSScriptRoot 'Manager.exe')) -or !(Test-Path (Join-Path $PSScriptRoot 'RdpGuard.exe'))) {
     & (Join-Path $PSScriptRoot 'Build.ps1')
 }
@@ -155,3 +160,4 @@ Start-Sleep -Seconds 5
 Get-Service RdpGuard
 Write-Host "Installed in $dir. Check Guard.log for monitoring and firewall errors."
 if (Test-Path (Join-Path $dir 'Guard.log')) { Get-Content (Join-Path $dir 'Guard.log') -Tail 5 }
+} finally { $gate.Dispose() }

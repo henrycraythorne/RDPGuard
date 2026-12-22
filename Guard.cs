@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.3.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.4.0.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -112,7 +112,7 @@ partial class Guard : ServiceBase {
         foreach(string ip in blocked) changed |= h.hits.Remove(ip);
         return changed;
     }
-    bool ReadEvents(History h, HashSet<string> blocked,HashSet<string> trusted,List<string> additions) {
+    bool ReadEvents(History h, HashSet<string> blocked,HashSet<string> trusted,List<string> additions,LocalNetworks local) {
         long old=h.cursor;
         bool reset=ResetExempt(h,blocked,trusted);
         if(backlog==null) {
@@ -132,7 +132,7 @@ partial class Guard : ServiceBase {
                     }
                 }
                 recent.Reverse();
-                bool matched=Apply(h,blocked,trusted,additions,recent);
+                bool matched=Apply(h,blocked,trusted,additions,recent,local);
                 h.cursor=until;
                 scanning=false;
                 return matched || reset;
@@ -146,7 +146,7 @@ partial class Guard : ServiceBase {
             long reference=e.TimeCreated.Value.ToUniversalTime().Ticks;
             records.Add(Tuple.Create(e.RecordId.Value,reference,Source(e.ToXml())));
         }
-        bool changed=Apply(h,blocked,trusted,additions,records);
+        bool changed=Apply(h,blocked,trusted,additions,records,local);
         if(backlog==null) {
             h.cursor=until;
             if(scanning) Log("Retained Security log scanned through "+until);
@@ -155,14 +155,14 @@ partial class Guard : ServiceBase {
         }
         return reset || changed || old!=h.cursor;
     }
-    static bool Apply(History h,HashSet<string> blocked,HashSet<string> trusted,List<string> additions,IEnumerable<Tuple<long,long,string>> records) {
+    static bool Apply(History h,HashSet<string> blocked,HashSet<string> trusted,List<string> additions,IEnumerable<Tuple<long,long,string>> records,LocalNetworks local=null) {
         bool seen=false;
         foreach(var item in records) {
             if(item.Item1<=h.cursor) continue;
             seen=true;
             h.cursor=item.Item1;
             string ip=item.Item3;
-            if(ip==null || trusted.Contains(ip) || blocked.Contains(ip)) continue;
+            if(ip==null || trusted.Contains(ip) || blocked.Contains(ip) || (local!=null && local.Contains(ip))) continue;
             if(h.Hit(ip,item.Item2)) { additions.Add(ip); blocked.Add(ip); }
         }
         return seen;
@@ -232,14 +232,21 @@ partial class Guard : ServiceBase {
     void Tick() {
         using (ListLock()) Scan();
     }
+    string lastNetworks;
     void Scan() {
+        var local=LocalNetworks.Read();
         string raw=File.ReadAllText(Block);
         var blocked=Parse(raw);
         var trusted=Parse(File.ReadAllText(Trust));
         try {
             if(history==null) history=History.Load();
             var additions=new List<string>();
-            bool changed=ReadEvents(history,blocked,trusted,additions);
+            string signature=String.Join(",",local.Names);
+            bool changed=false;
+            if(lastNetworks!=signature) {
+                foreach(var ip in history.hits.Keys.Where(local.Contains).ToArray()) changed|=history.hits.Remove(ip);
+            }
+            changed|=ReadEvents(history,blocked,trusted,additions,local);
             if(additions.Count>0) {
                 using(var file=new FileStream(Block,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
                 using(var reader=new StreamReader(file)) {
@@ -253,11 +260,13 @@ partial class Guard : ServiceBase {
                 foreach(string ip in additions) Log("Added "+ip+" after reaching the failed logon threshold");
             }
             if(changed) history.Save();
+            lastNetworks=signature;
         } catch(Exception ex) {
             ClearReader(); history=null; Log("Monitor error: "+ex.Message);
             blocked=Parse(File.ReadAllText(Block));
         }
         blocked.ExceptWith(trusted);
+        blocked.RemoveWhere(local.Contains);
 
         if(applied==null || !applied.SetEquals(blocked) || DateTime.UtcNow>=next) {
             Sync(blocked);
@@ -311,6 +320,8 @@ partial class Guard : ServiceBase {
         Console.WriteLine("Passed in-memory Windows Firewall tests: migration, all protocols, both directions, all profiles and removal.");
     }
     static void Test() {
+        PortEntry.Test();
+        TestNetworks();
         TestSharing();
         TestChanges();
         TestRules();
@@ -373,6 +384,9 @@ partial class Guard : ServiceBase {
             Check(imported.Item2!="Unknown" && Rows(false).Single(r=>r.Item1==ip).Item2=="Unknown");
             Check(!File.Exists(PendingImport) && ImportIPs(sample)==0);
             Check(Rows(false).Contains(imported));
+            var lan=new LocalNetworks();
+            lan.Add(IPAddress.Parse("1.1.1.1"),24);
+            Check(ImportIPs(new HashSet<string>{"1.1.1.1"},lan)==0);
             Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","9.9.9.9"}));
             Console.WriteLine("Passed offline retry, historical checkpoint migration, trusted import, local preservation and duplicate import.");
         } finally {

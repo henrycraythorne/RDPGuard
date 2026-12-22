@@ -1,4 +1,4 @@
-# RDPGuard 3.3.1
+# RDPGuard 3.4.0
 
 A Windows service and desktop manager for blocking repeated failed logons.
 RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
@@ -8,7 +8,7 @@ removed. Requires x64 Windows Server, .NET Framework 4.8, Windows PowerShell
 
 ## Install or upgrade from GitHub
 
-Review [Deploy.ps1](Deploy.ps1) first. Close RDPGuard Manager, keep independent
+Review [Deploy.ps1](Deploy.ps1) first. Close any pre-3.4 manager windows, keep independent
 console access and run this in **64-bit Windows PowerShell as Administrator**.
 
 ```powershell
@@ -24,7 +24,7 @@ leaving the lists, files and auditing configuration in place.
 
 ## Prevent lockouts
 
-Before remote deployment, put management IPs in `%ProgramFiles%\RdpGuard\TrustedIPs.txt` (one per line). Setup keeps this file. No management IP is trusted automatically. Check NAT, gateways and
+Before remote deployment, put management IPs in `%ProgramFiles%\RdpGuard\TrustedIPs.txt` (one per line). Setup keeps this file. Add routed management and gateway addresses explicitly. Check NAT, gateways and
 shared infrastructure before enabling blocks. The first 3.3 scan includes the **entire retained Security log**. Security event 4625 type 10 is counted. Including
 type 3 (default) covers many Network Level Authentication failures but can
 also count SMB or other network failures. Records without usable source IPs
@@ -86,6 +86,42 @@ reconciles hourly and retries after conflicts or network failures. A failed
 upload does not stop local protection. The shared file has a 1 MB limit.
 Review third-party submissions and shared infrastructure before importing.
 
+## Manager tabs
+
+* **Blocked IPs** lists local blocks newest first. It labels entries that are
+  currently exempt, even if the old entry remains in BlockedIPs.txt.
+* **Allowed IPs** shows manual exceptions and automatic ranges. The service
+  derives the ranges from active network adapters using their actual prefixes
+  on each scan. It covers directly attached private IPv4 (RFC 1918), link-local
+  IPv4 and IPv6, unique-local IPv6, and the server's own addresses. It does
+  not trust public neighbours, all private addresses, or routed networks by
+  default. These dynamic entries are separate from TrustedIPs.txt. RDPGuard
+  skips matching failures, imports and publishing, discards pending counts
+  and excludes matches from its IP firewall rules. If an adapter disappears,
+  old entries can apply again. Add permanent exceptions explicitly.
+* **Ports** lists local TCP listeners and bound UDP ports, grouped by
+  protocol and port. It includes bindings and inactive RDPGuard port rules.
+  Refresh to see changes. Select a row and choose Open port, Block port or
+  Restore default. Confirm to change an inbound rule on all profiles and
+  interfaces. Manual port blocks also affect local and trusted clients.
+  Have console access before changing management ports. Restore default
+  removes only RDPGuard's rule for that protocol and port. Open does not
+  start a listener, override IP blocks or change router settings. The rule
+  column shows RDPGuard policy, not effective reachability. Group Policy
+  and other firewall rules can affect access. Uninstall removes these rules.
+* **Windows Update** queries Windows Update Agent for applicable, uninstalled,
+  non-hidden updates from the configured source. Select Scan again to refresh.
+  Open Windows Update launches Settings on Desktop Experience servers. Review
+  and install there. The scan does not install updates or reboot the machine.
+
+An open manager restarts every 15 minutes and restores the active tab and
+minimized state. Unsaved text and filters reset. An update in progress can
+delay the restart. Closing the manager normally leaves it closed. The service
+continues monitoring across routine manager restarts. Setup signals 3.4+
+windows to exit and wait for installation before reopening in their original
+sessions. Close older windows or busy dialogs if setup times out. This does
+not schedule automatic installation of GitHub releases.
+
 ## Addition times
 
 The Added (server time) column on both lists uses the server time zone shown
@@ -113,7 +149,7 @@ a few seconds. Service status indicates whether the process is running.
 See Guard.log for synchronization and monitoring errors.
 
 The service checks [version.txt](version.txt) on main at startup and hourly.
-The manager shows the latest result and UTC time. Hourly checks only notify you. Click **Check for updates** to immediately install a newer version from main. The manager closes during the build, the service restarts, and the manager reopens. The update uses the same GitHub trust as the install command. GitHub publishing is optional. If GitHub is unreachable local blocking continues.
+The manager shows the latest result and server time. Hourly checks only notify you. Click **Update RDPGuard** to immediately install a newer version from main. The manager closes during the build, the service restarts, and the manager reopens. The update uses the same GitHub trust as the install command. GitHub publishing is optional. If GitHub is unreachable local blocking continues.
 Maintainers should increment version.txt (major.minor.patch) and the assembly
 version in Guard.cs together for releases. Unversioned commits do not trigger alerts.
 

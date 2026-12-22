@@ -1,9 +1,9 @@
-RDPGuard 3.3.1 | Windows Server x64
+RDPGuard 3.4.0 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
 ---------------------------
-Close RDPGuard Manager before upgrading. Before updating, review BlockedIPs.txt and TrustedIPs.txt in the installed
+Close pre-3.4 manager windows before upgrading. Before updating, review BlockedIPs.txt and TrustedIPs.txt in the installed
 folder. Include trusted management and shared infrastructure IPs as needed.
 A block now affects ALL server communication with that IP, including DNS,
 file shares and outbound connections. Keep independent console access.
@@ -45,6 +45,22 @@ Review README.md for the token permissions, privacy implications, manual
 import and configuration after a GUI upgrade. No publisher is enabled
 without a locally supplied token. Unblocking stays local.
 
+Automatic local networks
+------------------------
+Allowed IPs includes the server's own addresses and directly attached private
+and link-local IPv4 and IPv6 networks. The service refreshes these automatic
+exceptions from active interfaces. Old IP blocks are suppressed while local.
+Add routed management addresses explicitly. Public neighbours are excluded.
+
+Ports and Windows Update
+------------------------
+Ports lists TCP listeners and UDP bindings. Select a row to open or block
+inbound traffic on all profiles, or restore the default. Manual port blocks
+also affect local and trusted users. Keep console access before changing RDP.
+The rule shown is RDPGuard's own policy. Other policies can prevent access.
+Windows Update lists available updates. Open Windows Update launches Windows
+Settings to install them. Scanning alone does not install or reboot.
+
 Desktop manager and updates
 ---------------------------
 Blocked IPs appear newest first, with unknown timestamps last. Allowed IPs
@@ -55,9 +71,8 @@ refresh. Press Escape in the search box or click Clear to show all IPs.
 Setup places the shortcut on the desktop of the administrator running setup.
 Upgrades remove the legacy Public Desktop shortcut. SYSTEM installs skip shortcut creation.
 Open RDPGuard Manager from the desktop as administrator. Add or remove
-individual addresses in Blocked and Allowed. Close the manager before
-upgrading. The status line shows the last startup or hourly GitHub version
-check. Click Check for updates to install a newer version immediately.
+individual addresses in Blocked and Allowed. The manager restarts every 15 minutes while open. It also yields to setup and reopens afterward. The status line shows the last startup or hourly GitHub version
+check. Click Update RDPGuard to install a newer version immediately.
 
 Operation
 ---------

@@ -5,7 +5,12 @@ using System.IO;
 using System.Linq;
 using System.ServiceProcess;
 
-class Manager : Form {
+partial class Manager : Form {
+    TabControl tabs;
+    Panel searchBar;
+    LocalNetworks networks=new LocalNetworks();
+    System.Collections.Generic.HashSet<string> manualAllowed=new System.Collections.Generic.HashSet<string>();
+    Control host;
     readonly Color ink=Color.FromArgb(23,43,65), blue=Color.FromArgb(21,87,156);
     Label service,update,note;
     ListView[] lists=new ListView[2];
@@ -15,45 +20,78 @@ class Manager : Form {
     Label[] titles=new Label[2];
     TextBox[] fields=new TextBox[2];
     Timer timer=new Timer{Interval=4000};
+    readonly Timer lifecycle=new Timer{Interval=1000};
+    readonly System.Diagnostics.Stopwatch uptime=System.Diagnostics.Stopwatch.StartNew();
+    bool updateRunning;
+    internal static bool RestartDue(TimeSpan elapsed,bool upgrading,bool busy) {
+        return !busy && (upgrading || elapsed>=TimeSpan.FromMinutes(15));
+    }
+    void CheckRestart() {
+        if(!RestartDue(uptime.Elapsed,File.Exists("Manager.update"),updateRunning || !Enabled || Disposing || IsDisposed)) return;
+        lifecycle.Stop();
+        try {
+            string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Deploy.ps1");
+            if(!File.Exists(path)) throw new FileNotFoundException("Missing Deploy.ps1.");
+            var info=new System.Diagnostics.ProcessStartInfo {
+                FileName=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+path+"\" -ReopenOnly -ManagerPid "+System.Diagnostics.Process.GetCurrentProcess().Id+
+                    " -ViewIndex "+tabs.SelectedIndex+(WindowState==FormWindowState.Minimized?" -Minimized":""),
+                UseShellExecute=false,CreateNoWindow=true
+            };
+            using(var helper=System.Diagnostics.Process.Start(info)) {
+                if(helper==null) throw new InvalidOperationException("Could not launch the restart helper.");
+            }
+            Close();
+        } catch(Exception ex) { note.Text="Restart failed: "+ex.Message; uptime.Restart(); lifecycle.Start(); }
+    }
     Label Caption(string text,int x,int y,int width,int height,float size,bool bold,Color color) {
         var label=new Label{Text=text,Bounds=new Rectangle(x,y,width,height),ForeColor=color,
             Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular),TextAlign=ContentAlignment.MiddleLeft};
-        Controls.Add(label); return label;
+        (host??this).Controls.Add(label); return label;
     }
     Button ActionButton(string text,int x,int y,int width,Color color,EventHandler click) {
         var btn=new Button{Text=text,Bounds=new Rectangle(x,y,width,34),FlatStyle=FlatStyle.Flat,
             BackColor=color,ForeColor=Color.White,Cursor=Cursors.Hand};
-        btn.FlatAppearance.BorderSize=0; btn.Click+=click; Controls.Add(btn); return btn;
+        btn.FlatAppearance.BorderSize=0; btn.Click+=click; (host??this).Controls.Add(btn); return btn;
     }
     Manager() {
         Text="RDPGuard Manager"; Icon=SystemIcons.Shield; StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10); BackColor=Color.FromArgb(244,247,251);
-        ClientSize=new Size(828,588); FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
+        ClientSize=new Size(880,638); FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         Caption("RDPGuard",20,10,168,40,19,true,ink);
-        service=Caption("",195,15,290,34,10,true,ink);
-        ActionButton("GitHub publishing",516,14,168,ink,Publishing);
-        ActionButton("Refresh",694,14,114,blue,delegate { Reload(); });
-        Caption("5 failures in 10 minutes or 6 total    /    All ports and protocols    /    Both directions",22,52,786,26,10,false,ink);
-        Caption("Search IP",20,86,94,34,10,true,ink);
-        search=new TextBox{Bounds=new Rectangle(116,90,590,28),AccessibleName="Search IP in blocked and allowed lists"};
-        Controls.Add(search);
-        ActionButton("Clear",718,86,90,blue,delegate { search.Clear(); search.Focus(); });
+        service=Caption("",186,15,308,34,10,true,ink);
+        ActionButton("GitHub publishing",554,14,180,ink,Publishing);
+        ActionButton("Refresh",746,14,114,blue,delegate { Reload(); RefreshTab(true); });
+        tabs=new TabControl{Bounds=new Rectangle(20,66,840,468),SizeMode=TabSizeMode.Fixed,ItemSize=new Size(204,36)};
+        foreach(string title in new[]{"Blocked IPs","Allowed IPs","Ports","Windows Update"})
+            tabs.TabPages.Add(new TabPage(title){BackColor=Color.White,ForeColor=ink});
+        Controls.Add(tabs);
+        searchBar=new Panel{Bounds=new Rectangle(12,8,804,40)};
+        host=searchBar;
+        Caption("Search IP",0,2,90,34,10,true,ink);
+        search=new TextBox{Bounds=new Rectangle(92,6,607,28),AccessibleName="Search blocked and allowed IPs"};
+        searchBar.Controls.Add(search);
+        ActionButton("Clear",710,2,94,blue,delegate { search.Clear(); search.Focus(); });
         search.TextChanged+=delegate { RenderLists(); };
         search.KeyDown+=delegate(object sender,KeyEventArgs e) {
             if(e.KeyCode==Keys.Escape) { e.SuppressKeyPress=true; search.Clear(); }
         };
         KeyPreview=true;
         KeyDown+=delegate(object sender,KeyEventArgs e) {
-            if(e.Control && e.KeyCode==Keys.F) { e.SuppressKeyPress=true; search.Focus(); search.SelectAll(); }
+            if(e.Control && e.KeyCode==Keys.F && tabs.SelectedIndex<2) { e.SuppressKeyPress=true; search.Focus(); search.SelectAll(); }
         };
-        PanelFor(0,20,Color.FromArgb(170,49,53));
-        PanelFor(1,424,Color.FromArgb(12,113,87));
-        note=Caption("Allowed addresses take priority. Changes normally apply in a few seconds.",20,492,788,42,10,false,ink);
-        zoneCaption=Caption("",20,457,788,34,10,true,ink);
-        update=Caption("",20,532,602,48,9,false,ink);
-        ActionButton("Check for updates",638,538,170,blue,CheckNow);
-        timer.Tick+=delegate { Reload(); }; Shown+=delegate { Reload(); timer.Start(); };
-        FormClosed+=delegate { timer.Dispose(); };
+        PanelFor(0,12,Color.FromArgb(170,49,53));
+        PanelFor(1,12,Color.FromArgb(12,113,87));
+        tabs.TabPages[0].Controls.Add(searchBar);
+        BuildPortTab(); BuildUpdateTab(); host=null;
+        note=Caption("5 failures in 10 minutes or 6 total. Local networks are exempt from IP blocking.",20,535,840,40,10,false,ink);
+        zoneCaption=Caption("",20,572,620,26,9,true,ink);
+        update=Caption("",20,598,620,30,9,false,ink);
+        ActionButton("Update RDPGuard",666,581,194,blue,CheckNow);
+        tabs.SelectedIndexChanged+=delegate { RefreshTab(false); };
+        timer.Tick+=delegate { Reload(); }; lifecycle.Tick+=delegate { CheckRestart(); };
+        Shown+=delegate { Reload(); timer.Start(); lifecycle.Start(); };
+        FormClosed+=delegate { lifecycle.Dispose(); timer.Dispose(); };
     }
     void Publishing(object sender,EventArgs args) {
         using(var dialog=new Form {Text="GitHub publishing",Icon=Icon,Font=Font,BackColor=BackColor,
@@ -100,6 +138,7 @@ class Manager : Form {
     }
     async void CheckNow(object sender,EventArgs args) {
         var button=(Button)sender;
+        updateRunning=true;
         button.Enabled=false; button.Text="Checking...";
         note.Text="Checking GitHub. A newer version will install immediately.";
         try {
@@ -125,27 +164,28 @@ class Manager : Form {
         } catch(Exception ex) {
             if(!IsDisposed) note.Text="Update failed: "+ex.Message;
         } finally {
-            if(!IsDisposed) { button.Text="Check for updates"; button.Enabled=true; }
+            updateRunning=false;
+            if(!IsDisposed) { button.Text="Update RDPGuard"; button.Enabled=true; }
         }
     }
     void PanelFor(int i,int x,Color color) {
-        titles[i]=Caption("",x,138,384,32,12,true,color);
-        var field=fields[i]=new TextBox{Bounds=new Rectangle(x,179,299,28),AccessibleName=i==0?"IP to block":"IP to allow"};
-        Controls.Add(field);
-        var add=ActionButton(i==0?"Block":"Allow",x+306,175,78,color,delegate { Change(i,true); });
+        host=tabs.TabPages[i];
+        titles[i]=Caption("",x,51,275,34,12,true,color);
+        var field=fields[i]=new TextBox{Bounds=new Rectangle(300,55,412,28),AccessibleName=i==0?"IP to block":"IP to allow"};
+        host.Controls.Add(field);
+        var add=ActionButton(i==0?"Block":"Allow",722,51,94,color,delegate { Change(i,true); });
         field.KeyDown+=delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Enter) {e.SuppressKeyPress=true;add.PerformClick();} };
-        var list=lists[i]=new ListView{Bounds=new Rectangle(x,221,384,184),View=View.Details,
-            FullRowSelect=true,MultiSelect=false,HideSelection=false,ShowItemToolTips=true,
-            HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.FixedSingle,
-            ForeColor=ink,AccessibleName=i==0?"Blocked IPs":"Allowed IPs"};
-        list.Columns.Add("IP address",174);
-        list.Columns.Add("Added (server time)",185);
-        Controls.Add(list);
-        ActionButton("Remove selected",x,416,384,ink,delegate { Change(i,false); });
+        var list=lists[i]=Table(94,270,i==0?"Blocked IPs":"Allowed IPs");
+        list.Columns.Add(i==0?"IP address":"IP address or network",334);
+        list.Columns.Add("Added (server time)",207);
+        list.Columns.Add("Status",230);
+        ActionButton("Remove selected",636,376,180,ink,delegate { Change(i,false); });
+        Caption(i==0?"IP blocks apply to all ports and protocols in both directions.":"Automatic networks follow the server adapters and cannot be removed.",x,371,616,44,9,false,ink);
     }
     void Change(int i,bool add) {
         string ip=add?fields[i].Text.Trim():(lists[i].SelectedItems.Count==0?null:lists[i].SelectedItems[0].Text);
         if(String.IsNullOrEmpty(ip)) { MessageBox.Show(add?"Enter an IP address.":"Select an address first."); return; }
+        if(!add && ip.Contains("/")) { MessageBox.Show(this,"This local network is managed automatically."); return; }
         string action=add?(i==0?"Block all traffic to and from ":"Exempt from automatic blocking: "):(i==0?"Unblock ":"Remove exemption for ");
         if(MessageBox.Show(this,action+ip+"?","Confirm change",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
         try {
@@ -155,20 +195,28 @@ class Manager : Form {
         } catch(Exception ex) { MessageBox.Show(this,ex.Message,"Change failed"); }
         Reload();
     }
+    string IPStatus(int i,string value) {
+        if(i==1) return value.Contains("/")?"Automatic local network":"Allowed";
+        if(networks.Contains(value)) return "Exempt (local)";
+        return manualAllowed.Contains(value)?"Exempt (allowed)":"Blocked";
+    }
     void RenderLists() {
         for(int i=0;i<2;i++) {
             if(cached[i]==null) continue;
             var rows=Guard.FilterRows(cached[i],search.Text); var list=lists[i];
+            if(i==1 && search.Text.Trim().Length>0 && networks.Contains(search.Text.Trim()))
+                rows=rows.Concat(cached[i].Where(r=>r.Item1.Contains("/") && networks.InRange(r.Item1,search.Text.Trim()))).Distinct().ToArray();
             string count=rows.Length.ToString();
             if(!String.IsNullOrWhiteSpace(search.Text)) count+=" of "+cached[i].Length;
             titles[i].Text=(i==0?"Blocked":"Allowed")+"  ("+count+")";
-            if(list.Items.Cast<ListViewItem>().Select(item=>Tuple.Create(item.Text,item.SubItems[1].Text)).SequenceEqual(rows)) continue;
+            if(list.Items.Count==rows.Length && list.Items.Cast<ListViewItem>().Select((item,j)=>item.Text==rows[j].Item1 &&
+                item.SubItems[1].Text==rows[j].Item2 && item.SubItems[2].Text==IPStatus(i,item.Text)).All(x=>x)) continue;
             string selected=list.SelectedItems.Count==0?null:list.SelectedItems[0].Text;
             list.BeginUpdate();
             try {
                 list.Items.Clear();
                 foreach(var row in rows) {
-                    var entry=new ListViewItem(new[]{row.Item1,row.Item2}) { ToolTipText=row.Item1+"  |  "+row.Item2 };
+                    var entry=new ListViewItem(new[]{row.Item1,row.Item2,IPStatus(i,row.Item1)}) { ToolTipText=row.Item1+"  |  "+row.Item2 };
                     list.Items.Add(entry);
                     if(row.Item1==selected) entry.Selected=true;
                 }
@@ -183,14 +231,22 @@ class Manager : Form {
             var zone=Guard.ServerZone();
             zoneCaption.Text="Server time zone: "+zone.Id;
             cached[0]=Guard.Rows(false,zone);
-            cached[1]=Guard.Rows(true,zone);
+            networks=LocalNetworks.Read();
+            var manual=Guard.Rows(true,zone);
+            manualAllowed=new System.Collections.Generic.HashSet<string>(manual.Select(row=>row.Item1));
+            cached[1]=networks.Names.Select(n=>Tuple.Create(n,"Automatic")).Concat(manual).ToArray();
             RenderLists();
             update.Text="v"+Guard.Current.ToString(3)+"    |    "+(File.Exists("UpdateStatus.txt")?Guard.LocalStatus(File.ReadAllText("UpdateStatus.txt"),zone):"Waiting for update check");
         } catch(Exception ex) { note.Text=ex.Message; }
     }
-    [STAThread] static void Main() {
+    [STAThread] static void Main(string[] args) {
         Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
         Application.EnableVisualStyles();
-        Application.Run(new Manager());
+        var manager=new Manager();
+        int index;
+        if(args.Length>0 && Int32.TryParse(args[0],out index) && index>=0 && index<4)
+            manager.Shown+=delegate { manager.tabs.SelectedIndex=index; };
+        if(args.Contains("--minimized")) manager.WindowState=FormWindowState.Minimized;
+        Application.Run(manager);
     }
 }

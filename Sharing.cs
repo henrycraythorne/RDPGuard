@@ -77,10 +77,11 @@ partial class Guard {
         return new JavaScriptSerializer().Serialize(new {message="Merge RDPGuard public blocklist",branch="blocklist",
             sha=sha,content=Convert.ToBase64String(bytes)});
     }
-    static int ImportIPs(HashSet<string> shared) {
+    static int ImportIPs(HashSet<string> shared,LocalNetworks local=null) {
+        local=local??LocalNetworks.Read();
         using(ListLock()) {
             var both=Parse(File.ReadAllText(Block)); both.UnionWith(ListIPs(true));
-            var add=shared.Except(both).OrderBy(x=>x).ToArray();
+            var add=shared.Except(both).Where(ip=>!local.Contains(ip)).OrderBy(x=>x).ToArray();
             if(add.Length>0) {
                 string raw=File.ReadAllText(Block);
                 File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add.Select(Stamped))+Environment.NewLine);
@@ -157,6 +158,12 @@ partial class Guard {
             File.Delete(PendingImport);
         }
     }
+    static HashSet<string> Publishable() {
+        var local=LocalNetworks.Read();
+        var ips=Eligible(ListIPs(false),ListIPs(true));
+        ips.RemoveWhere(local.Contains);
+        return ips;
+    }
     void PublishLoop() {
         HashSet<string> sent=null;
         DateTime next=DateTime.MinValue;
@@ -166,12 +173,12 @@ partial class Guard {
                     InstallImport(ReadPublicList);
                 if(!File.Exists(KeyFile)) { sent=null; continue; }
                 HashSet<string> local;
-                using(ListLock()) local=Eligible(ListIPs(false),ListIPs(true));
+                using(ListLock()) local=Publishable();
                 if(local.Count==0 || (sent!=null && sent.SetEquals(local) && DateTime.UtcNow<next)) continue;
                 string token=Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(KeyFile),null,DataProtectionScope.LocalMachine));
                 for(int attempt=0;attempt<3;attempt++) {
                     string json=Request(token,null);
-                    using(ListLock()) local=Eligible(ListIPs(false),ListIPs(true));
+                    using(ListLock()) local=Publishable();
                     string body=Merge(json,local);
                     if(body==null || !File.Exists(KeyFile) || stop.WaitOne(0)) break;
                     try { Request(token,body); Log("Shared list merged on GitHub."); break; }
@@ -205,4 +212,3 @@ partial class Guard {
         Console.WriteLine("Passed public IP filtering, trust exclusions, merging and duplicate suppression.");
     }
 }
-
