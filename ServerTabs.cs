@@ -14,7 +14,7 @@ partial class Manager {
     ListView Table(int top,int height,string name) {
         var list=new ListView { Bounds=new Rectangle(12,top,804,height),View=View.Details,
             FullRowSelect=true,MultiSelect=false,HideSelection=false,ShowItemToolTips=true,
-            HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.FixedSingle,
+            HeaderStyle=ColumnHeaderStyle.Clickable,BorderStyle=BorderStyle.FixedSingle,
             ForeColor=ink,AccessibleName=name };
         host.Controls.Add(list);
         return list;
@@ -61,6 +61,7 @@ partial class Manager {
                     if(p.Name==current) row.Selected=true;
                 }
             } finally { ports.EndUpdate(); }
+            ((ColumnOrder)ports.Tag).Apply();
             if(ports.SelectedItems.Count>0) ports.SelectedItems[0].EnsureVisible();
             portInfo.Text=data.Count(p=>p.Protocol==6 && p.Bindings.Count>0)+" TCP listening   /   "+
                 data.Count(p=>p.Protocol==17 && p.Bindings.Count>0)+" UDP bound   /   "+
@@ -132,6 +133,7 @@ partial class Manager {
             var rows=await Task.Run(()=>SearchWindows(out partial));
             if(IsDisposed) return;
             foreach(var row in rows) patches.Items.Add(new ListViewItem(row){ToolTipText=row[0]});
+            ((ColumnOrder)patches.Tag).Apply();
             patchInfo.Text=(partial?"Partial results. ":"")+rows.Count+" available update(s)   /   "+
                 Guard.ServerTime(DateTime.UtcNow,Guard.ServerZone())+" server time";
             checkedWindows=!partial;

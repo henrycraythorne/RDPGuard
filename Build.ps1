@@ -8,7 +8,7 @@ try {
     Add-Type -AssemblyName System.Drawing
     $stream=[IO.File]::Create((Join-Path $PSScriptRoot 'Shield.ico'))
     try { [Drawing.SystemIcons]::Shield.Save($stream) } finally { $stream.Dispose() }
-    & $compiler /target:winexe /main:Manager /win32icon:Shield.ico /win32manifest:Manager.manifest /out:Manager.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll Manager.cs ServerTabs.cs @common
+    & $compiler /target:winexe /main:Manager /win32icon:Shield.ico /win32manifest:Manager.manifest /out:Manager.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll Manager.cs ServerTabs.cs ColumnOrder.cs @common
     if ($LASTEXITCODE) { throw 'Manager build failed' }
     .\RdpGuard.exe --test
     if ($LASTEXITCODE) { throw 'Tests failed' }

@@ -1,4 +1,4 @@
-RDPGuard 3.4.0 | Windows Server x64
+RDPGuard 3.5.0 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -16,7 +16,7 @@ Check Guard.log and the effective rules below. Do not uninstall first.
 Install
 -------
 Use an x64 Windows Server with .NET Framework 4.8, Windows PowerShell 5.1,
-the NetSecurity module and Windows Defender Firewall. The build is unsigned.
+the NetSecurity module and Windows Defender Firewall. The source release is signed. Local binaries lack Authenticode signatures.
 Extract the whole ZIP to a local directory under administrator control.
 Right-click Install.cmd and choose Run as administrator. On Server Core,
 run Install.cmd from an elevated command prompt in the extracted folder.
@@ -72,7 +72,11 @@ Setup places the shortcut on the desktop of the administrator running setup.
 Upgrades remove the legacy Public Desktop shortcut. SYSTEM installs skip shortcut creation.
 Open RDPGuard Manager from the desktop as administrator. Add or remove
 individual addresses in Blocked and Allowed. The manager restarts every 15 minutes while open. It also yields to setup and reopens afterward. The status line shows the last startup or hourly GitHub version
-check. Click Update RDPGuard to install a newer version immediately.
+check. The service automatically installs newer signed RDPGuard releases
+at startup and hourly. Click Update RDPGuard to check immediately.
+The Windows Update tab still requires manual installation.
+Click any heading to sort, then click again to reverse. Each tab retains
+its own sort for your Windows account. See README.md for signature details.
 
 Operation
 ---------

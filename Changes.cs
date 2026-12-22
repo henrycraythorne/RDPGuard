@@ -44,7 +44,8 @@ partial class Guard {
             System.Globalization.DateTimeStyles.AdjustToUniversal,out utc)) return text;
         return text.Substring(0,pos).TrimEnd()+"   |   "+ServerTime(utc,zone).Substring(0,16)+" server time";
     }
-    internal static Tuple<string,string>[] Rows(bool allow,TimeZoneInfo zone=null) {
+    internal static Tuple<string,string>[] Rows(bool allow,TimeZoneInfo zone=null,System.Collections.Generic.Dictionary<string,long> times=null) {
+        if(times!=null) times.Clear();
         zone=zone??ServerZone();
         var rows=new System.Collections.Generic.Dictionary<string,DateTime?>();
         foreach(string line in File.ReadAllLines(allow?Trust:Block)) {
@@ -61,6 +62,7 @@ partial class Guard {
                 && utc.Kind==DateTimeKind.Utc)
                 added=utc;
             rows.Add(ip,added);
+            if(times!=null && added.HasValue) times[ip]=added.Value.Ticks;
         }
         // Order before formatting so clock changes and sub-second times retain their true order.
         var ordered=allow ? rows.OrderBy(x=>x.Key,StringComparer.Ordinal)
@@ -107,29 +109,71 @@ partial class Guard {
         Version latest=ParseVersion(text);
         return latest>Current ? "Update available: v"+latest : "Up to date";
     }
-    internal static Version FetchLatest() {
+    internal sealed class Candidate {
+        public string Revision;
+        public Version Version;
+    }
+    static string FetchText(string url,int limit) {
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-        var req=(HttpWebRequest)WebRequest.Create("https://raw.githubusercontent.com/henrycraythorne/RDPGuard/main/version.txt?check="+DateTime.UtcNow.Ticks);
+        var req=(HttpWebRequest)WebRequest.Create(url);
+        req.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+        req.Headers[HttpRequestHeader.CacheControl]="no-cache, no-store";
         req.Timeout=12000; req.ReadWriteTimeout=10000; req.AllowAutoRedirect=false;
         req.UserAgent="RDPGuard-VersionCheck"; req.UseDefaultCredentials=false;
         using(var res=(HttpWebResponse)req.GetResponse())
         using(var reader=new StreamReader(res.GetResponseStream())) {
-            if(res.StatusCode!=HttpStatusCode.OK) throw new IOException();
-            var buf=new char[65]; int n=reader.ReadBlock(buf,0,65);
-            if(n>=65) throw new FormatException();
-            return ParseVersion(new string(buf,0,n));
+            if(res.StatusCode!=HttpStatusCode.OK) throw new IOException("GitHub lookup failed.");
+            var buf=new char[limit+1]; int n=reader.ReadBlock(buf,0,buf.Length);
+            if(n>limit) throw new FormatException("Unexpected GitHub response size.");
+            return new string(buf,0,n);
         }
+    }
+    internal static Candidate FindRelease() {
+        string json=FetchText("https://api.github.com/repos/henrycraythorne/RDPGuard/git/ref/heads/main?check="+Guid.NewGuid().ToString("N"),8192);
+        var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+        var response=serializer.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json);
+        var target=(System.Collections.Generic.Dictionary<string,object>)response["object"];
+        string sha=(string)target["sha"];
+        if((string)response["ref"]!="refs/heads/main" || (string)target["type"]!="commit" ||
+            !System.Text.RegularExpressions.Regex.IsMatch(sha,@"\A[0-9a-f]{40}\z")) throw new FormatException("Invalid main commit.");
+        string version=FetchText("https://raw.githubusercontent.com/henrycraythorne/RDPGuard/"+sha+"/version.txt",64);
+        return new Candidate {Revision=sha,Version=ParseVersion(version)};
+    }
+    internal static Version FetchLatest() { return FindRelease().Version; }
+    internal static System.Diagnostics.ProcessStartInfo UpdateCommand(Candidate release,int managerPid) {
+        if(release.Version<=Current || !System.Text.RegularExpressions.Regex.IsMatch(release.Revision,@"\A[0-9a-f]{40}\z"))
+            throw new ArgumentException("Invalid release.");
+        string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Deploy.ps1");
+        if(!File.Exists(script)) throw new FileNotFoundException("Missing installed Deploy.ps1.");
+        return new System.Diagnostics.ProcessStartInfo {
+            FileName=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
+            Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+script+"\" -Revision "+release.Revision+
+                " -ExpectedVersion "+release.Version+(managerPid==0?" -Automatic":" -ManagerPid "+managerPid),
+            WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory, UseShellExecute=false,CreateNoWindow=true
+        };
     }
     void CheckUpdates() {
         do {
-            string status;
             try {
-                status=CompareVersion(FetchLatest().ToString());
-            } catch(Exception ex) { status="Update check failed ("+ex.GetType().Name+")"; }
-            try {
+                var release=FindRelease();
+                bool newer=release.Version>Current;
+                string status=newer?"Verifying signed v"+release.Version:"Up to date";
+                if(stop.WaitOne(0)) return;
                 File.WriteAllText("UpdateStatus.txt",status+"   |   "+DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm")+" UTC");
-                Log(status);
-            } catch(Exception ex) { Log("Update status error: "+ex.Message); }
+                Log(status+" at "+release.Revision);
+                if(newer && !File.Exists("Manager.update")) {
+                    // A separate process must survive the service stop during replacement.
+                    using(var helper=System.Diagnostics.Process.Start(UpdateCommand(release,0))) {
+                        if(helper==null) throw new IOException("Updater failed to start.");
+                        while(!helper.WaitForExit(1000)) if(stop.WaitOne(0)) return;
+                        if(helper.ExitCode!=0) throw new IOException("Deployment failed. See Update.log.");
+                    }
+                }
+            } catch(Exception ex) {
+                string status="Update failed ("+ex.GetType().Name+"). See Guard.log and Update.log";
+                Log(status+" "+ex.Message);
+                try { File.WriteAllText("UpdateStatus.txt",status); } catch(IOException) {}
+            }
         } while(!stop.WaitOne(TimeSpan.FromHours(1)));
     }
     static void TestChanges() {

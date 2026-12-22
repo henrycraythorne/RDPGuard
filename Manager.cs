@@ -27,7 +27,8 @@ partial class Manager : Form {
         return !busy && (upgrading || elapsed>=TimeSpan.FromMinutes(15));
     }
     void CheckRestart() {
-        if(!RestartDue(uptime.Elapsed,File.Exists("Manager.update"),updateRunning || !Enabled || Disposing || IsDisposed)) return;
+        bool upgrade=File.Exists("Manager.update");
+        if(!RestartDue(uptime.Elapsed,upgrade,updateRunning || (!upgrade && !Enabled) || Disposing || IsDisposed)) return;
         lifecycle.Stop();
         try {
             string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Deploy.ps1");
@@ -41,7 +42,7 @@ partial class Manager : Form {
             using(var helper=System.Diagnostics.Process.Start(info)) {
                 if(helper==null) throw new InvalidOperationException("Could not launch the restart helper.");
             }
-            Close();
+            if(upgrade) Application.Exit(); else Close();
         } catch(Exception ex) { note.Text="Restart failed: "+ex.Message; uptime.Restart(); lifecycle.Start(); }
     }
     Label Caption(string text,int x,int y,int width,int height,float size,bool bold,Color color) {
@@ -83,7 +84,7 @@ partial class Manager : Form {
         PanelFor(0,12,Color.FromArgb(170,49,53));
         PanelFor(1,12,Color.FromArgb(12,113,87));
         tabs.TabPages[0].Controls.Add(searchBar);
-        BuildPortTab(); BuildUpdateTab(); host=null;
+        BuildPortTab(); BuildUpdateTab(); BindSorting(); host=null;
         note=Caption("5 failures in 10 minutes or 6 total. Local networks are exempt from IP blocking.",20,535,840,40,10,false,ink);
         zoneCaption=Caption("",20,572,620,26,9,true,ink);
         update=Caption("",20,598,620,30,9,false,ink);
@@ -142,7 +143,8 @@ partial class Manager : Form {
         button.Enabled=false; button.Text="Checking...";
         note.Text="Checking GitHub. A newer version will install immediately.";
         try {
-            Version latest=await System.Threading.Tasks.Task.Run(()=>Guard.FetchLatest());
+            var candidate=await System.Threading.Tasks.Task.Run(()=>Guard.FindRelease());
+            Version latest=candidate.Version;
             if(IsDisposed) return;
             if(latest<=Guard.Current) {
                 note.Text="No newer version available.";
@@ -150,13 +152,7 @@ partial class Manager : Form {
                 Reload();
                 return;
             }
-            string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Deploy.ps1");
-            if(!File.Exists(script)) throw new FileNotFoundException("Missing Deploy.ps1. Reinstall using the GitHub Pages command.");
-            var start=new System.Diagnostics.ProcessStartInfo {
-                FileName=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
-                Arguments="-NoProfile -ExecutionPolicy Bypass -File \""+script+"\" -ManagerPid "+System.Diagnostics.Process.GetCurrentProcess().Id+" -ExpectedVersion "+latest,
-                UseShellExecute=false, CreateNoWindow=true
-            };
+            var start=Guard.UpdateCommand(candidate,System.Diagnostics.Process.GetCurrentProcess().Id);
             using(var updater=System.Diagnostics.Process.Start(start)) {
                 if(updater==null) throw new Exception("Unable to start the updater.");
             }
@@ -209,18 +205,25 @@ partial class Manager : Form {
             string count=rows.Length.ToString();
             if(!String.IsNullOrWhiteSpace(search.Text)) count+=" of "+cached[i].Length;
             titles[i].Text=(i==0?"Blocked":"Allowed")+"  ("+count+")";
-            if(list.Items.Count==rows.Length && list.Items.Cast<ListViewItem>().Select((item,j)=>item.Text==rows[j].Item1 &&
-                item.SubItems[1].Text==rows[j].Item2 && item.SubItems[2].Text==IPStatus(i,item.Text)).All(x=>x)) continue;
+            var snapshot=rows.Select(r=>{
+                long ticks; addedTicks[i].TryGetValue(r.Item1,out ticks);
+                return r.Item1+"|"+r.Item2+"|"+ticks+"|"+IPStatus(i,r.Item1);
+            }).ToArray();
+            if(lastView[i]!=null && lastView[i].SequenceEqual(snapshot)) continue;
             string selected=list.SelectedItems.Count==0?null:list.SelectedItems[0].Text;
             list.BeginUpdate();
             try {
                 list.Items.Clear();
                 foreach(var row in rows) {
                     var entry=new ListViewItem(new[]{row.Item1,row.Item2,IPStatus(i,row.Item1)}) { ToolTipText=row.Item1+"  |  "+row.Item2 };
+                    long ticks; addedTicks[i].TryGetValue(row.Item1,out ticks);
+                    entry.Tag=ticks;
                     list.Items.Add(entry);
                     if(row.Item1==selected) entry.Selected=true;
                 }
             } finally { list.EndUpdate(); }
+            ((ColumnOrder)list.Tag).Apply();
+            lastView[i]=snapshot;
             if(list.SelectedItems.Count>0) list.SelectedItems[0].EnsureVisible();
         }
     }
@@ -230,9 +233,9 @@ partial class Manager : Form {
         try {
             var zone=Guard.ServerZone();
             zoneCaption.Text="Server time zone: "+zone.Id;
-            cached[0]=Guard.Rows(false,zone);
+            cached[0]=Guard.Rows(false,zone,addedTicks[0]);
             networks=LocalNetworks.Read();
-            var manual=Guard.Rows(true,zone);
+            var manual=Guard.Rows(true,zone,addedTicks[1]);
             manualAllowed=new System.Collections.Generic.HashSet<string>(manual.Select(row=>row.Item1));
             cached[1]=networks.Names.Select(n=>Tuple.Create(n,"Automatic")).Concat(manual).ToArray();
             RenderLists();

@@ -1,4 +1,4 @@
-# RDPGuard 3.4.0
+# RDPGuard 3.5.0
 
 A Windows service and desktop manager for blocking repeated failed logons.
 RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
@@ -15,7 +15,7 @@ console access and run this in **64-bit Windows PowerShell as Administrator**.
 irm https://henrycraythorne.github.io/RDPGuard/ | iex
 ```
 
-This runs current main as administrator. It downloads a source snapshot,
+The bootstrap runs as administrator. It resolves main to one commit, checks the release signature and signed file hashes,
 builds both executables locally, runs the included tests and starts setup.
 Setup runs without prompts. New installations count types 3 and 10. To count only type 10 on a new server, use the extracted package with `.\Setup.ps1 -Type10Only`. Upgrades keep existing detection, trust, history and publishing settings. To install
 offline, extract the repository ZIP and run Install.cmd as administrator.
@@ -114,13 +114,16 @@ Review third-party submissions and shared infrastructure before importing.
   Open Windows Update launches Settings on Desktop Experience servers. Review
   and install there. The scan does not install updates or reboot the machine.
 
-An open manager restarts every 15 minutes and restores the active tab and
-minimized state. Unsaved text and filters reset. An update in progress can
-delay the restart. Closing the manager normally leaves it closed. The service
-continues monitoring across routine manager restarts. Setup signals 3.4+
-windows to exit and wait for installation before reopening in their original
-sessions. Close older windows or busy dialogs if setup times out. This does
-not schedule automatic installation of GitHub releases.
+An open manager restarts every 15 minutes. During upgrades the installer
+signals open managers to release the files, then the managers reopen on the
+previous tabs. Unsaved input and searches may reset. A normal manual close
+leaves the manager closed. Close any pre-3.4 instances before upgrading.
+
+Click any column heading on any tab to sort. Click again to reverse order.
+An arrow shows the active direction. Each tab remembers its own sort for
+the current Windows user. IPs and ports sort numerically. Addition times
+sort chronologically using UTC, even when two displayed times are identical.
+Unknown or automatic timestamps remain at the bottom of a date sort.
 
 ## Addition times
 
@@ -148,10 +151,29 @@ its old list first. Allowed addresses take priority. Changes normally take
 a few seconds. Service status indicates whether the process is running.
 See Guard.log for synchronization and monitoring errors.
 
-The service checks [version.txt](version.txt) on main at startup and hourly.
-The manager shows the latest result and server time. Hourly checks only notify you. Click **Update RDPGuard** to immediately install a newer version from main. The manager closes during the build, the service restarts, and the manager reopens. The update uses the same GitHub trust as the install command. GitHub publishing is optional. If GitHub is unreachable local blocking continues.
-Maintainers should increment version.txt (major.minor.patch) and the assembly
-version in Guard.cs together for releases. Unversioned commits do not trigger alerts.
+## Signed automatic updates
+
+The service checks at startup and hourly. A higher version triggers an
+unattended RDPGuard upgrade, even with the manager open. Windows operating
+system updates remain manual. **Update RDPGuard** requests the same checks
+immediately. No GitHub write token is required.
+
+The updater requests the main Git reference without caching, then reads
+version.txt and the source ZIP at that exact commit. The installed Deploy.ps1
+uses a pinned RSA public key to verify Release.sig against Release.json and
+checks the SHA-256 hash of each signed file. Only verified files are extracted
+for building. A failed check stops the upgrade before the service is stopped.
+Setup checks the binaries, coordinates the manager restart and rolls back
+if the replacement service fails to start. Guard.log and Update.log contain
+diagnostics. Network failures retry at the next check.
+
+Publishers must increment version.txt and the service and manager versions,
+then sign the final source manifest with the offline Windows signing key.
+Publish both release files alongside the matching source. The signature
+covers the source package. The locally compiled executables are not
+Authenticode signed. Protect the original install command and initial
+verification script separately. Already installed updaters use the local
+verifier, not a remote script from main.
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
