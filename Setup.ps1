@@ -67,6 +67,8 @@ if ($Remove) {
     }
     Remove-ManagerShortcut $desktop
     Remove-ManagerShortcut $publicDesktop
+    $fleet=Join-Path $dir 'Fleet.dpapi'
+    if (Test-Path -LiteralPath $fleet) { Remove-Item -LiteralPath $fleet -Force }
     $secret=Join-Path $dir 'GitHub.dpapi'
     if (Test-Path -LiteralPath $secret) { Remove-Item -LiteralPath $secret -Force }
     Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Group -in 'RdpGuard.Local.1','RdpGuard.Ports.1' } | Remove-NetFirewallRule

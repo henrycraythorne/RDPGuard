@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.5.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.6.0.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -291,6 +291,7 @@ partial class Guard : ServiceBase {
         imports.Start();
         var sharing=new Thread(new ThreadStart(PublishLoop)) { IsBackground=true };
         sharing.Start();
+        new Thread(new ThreadStart(FleetLoop)) { IsBackground=true }.Start();
         worker=new Thread(delegate() {
             Log("Started. Include network logons: "+network);
             do {

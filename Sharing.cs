@@ -160,18 +160,18 @@ partial class Guard {
             return add.Length;
         }
     }
-    static void StoreKey(string token) {
+    static void StoreKey(string token,string target=KeyFile) {
         var principal=new WindowsPrincipal(WindowsIdentity.GetCurrent());
         if(!principal.IsInRole(WindowsBuiltInRole.Administrator)) throw new UnauthorizedAccessException("Run as administrator to save a token.");
         var acl=new FileSecurity(); acl.SetAccessRuleProtection(true,false);
         foreach(var sid in new[]{WellKnownSidType.LocalSystemSid,WellKnownSidType.BuiltinAdministratorsSid})
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid,null),FileSystemRights.FullControl,AccessControlType.Allow));
         var data=ProtectedData.Protect(Encoding.UTF8.GetBytes(token),null,DataProtectionScope.LocalMachine);
-        string tmp=KeyFile+"."+Guid.NewGuid().ToString("N");
+        string tmp=target+"."+Guid.NewGuid().ToString("N");
         using(var file=new FileStream(tmp,FileMode.CreateNew,FileSystemRights.FullControl,FileShare.None,4096,FileOptions.None,acl))
             file.Write(data,0,data.Length);
-        if(File.Exists(KeyFile)) File.Replace(tmp,KeyFile,null);
-        else File.Move(tmp,KeyFile);
+        if(File.Exists(target)) File.Replace(tmp,target,null);
+        else File.Move(tmp,target);
     }
     internal static bool Configured { get { return File.Exists(KeyFile); } }
     internal static void DisableSharing() { File.Delete(KeyFile); }

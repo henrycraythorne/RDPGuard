@@ -1,4 +1,4 @@
-# RDPGuard 3.5.1
+# RDPGuard 3.6.0
 
 A Windows service and desktop manager for blocking repeated failed logons.
 RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
@@ -190,3 +190,8 @@ verifier, not a remote script from main.
 
 See [operating instructions](README.txt) for verification, troubleshooting
 and manual list editing.
+
+Fleet management
+Open https://rdpguard.craythornesecurity.com and sign in as the fleet administrator. Create a unique endpoint key for each server. Within 24 hours open Manager, select Fleet, paste the key and select Connect. The server name is bound on first use. Revoke the old key and issue a fresh one after a rename. Disconnect locally and revoke the dashboard key when retiring a server.
+
+Reporting is off until enrollment. The service sends its machine name, version and current public blocked IPs (including imports) over HTTPS every five minutes. Trusted addresses and local subnets are excluded. Reports replace only that endpoint's snapshot, up to 65,536 addresses. The dashboard marks reports stale after 15 minutes. See Guard.log for errors. GitHub sharing and local enforcement remain independent. Protect Fleet.dpapi and do not clone it between servers.

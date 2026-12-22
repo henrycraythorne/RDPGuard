@@ -60,7 +60,8 @@ partial class Manager : Form {
         Font=new Font("Segoe UI",10); BackColor=Color.FromArgb(244,247,251);
         ClientSize=new Size(880,638); FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         Caption("RDPGuard",20,10,168,40,19,true,ink);
-        service=Caption("",186,15,308,34,10,true,ink);
+        service=Caption("",186,15,246,34,10,true,ink);
+        ActionButton("Fleet",442,14,100,blue,Fleet);
         ActionButton("GitHub publishing",554,14,180,ink,Publishing);
         ActionButton("Refresh",746,14,114,blue,delegate { Reload(); RefreshTab(true); });
         tabs=new TabControl{Bounds=new Rectangle(20,66,840,468),SizeMode=TabSizeMode.Fixed,ItemSize=new Size(204,36)};
@@ -93,6 +94,36 @@ partial class Manager : Form {
         timer.Tick+=delegate { Reload(); }; lifecycle.Tick+=delegate { CheckRestart(); };
         Shown+=delegate { Reload(); timer.Start(); lifecycle.Start(); };
         FormClosed+=delegate { lifecycle.Dispose(); timer.Dispose(); };
+    }
+    void Fleet(object sender,EventArgs args) {
+        using(var dialog=new Form {Text="Fleet reporting",Icon=Icon,Font=Font,ClientSize=new Size(548,265),
+                StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false}) {
+            var link=new LinkLabel {Text=Guard.FleetUrl,Bounds=new Rectangle(18,12,510,28)};
+            link.LinkClicked+=delegate { try { System.Diagnostics.Process.Start(Guard.FleetUrl); } catch { MessageBox.Show(dialog,Guard.FleetUrl); } };
+            var info=new Label {Bounds=new Rectangle(18,44,510,54),Text="Send this server's name, RDPGuard version and current public blocked IPs every five minutes. Paste a unique endpoint key."};
+            var key=new TextBox {Bounds=new Rectangle(18,104,510,30),UseSystemPasswordChar=true,AccessibleName="Endpoint key",MaxLength=128};
+            var status=new Label {Bounds=new Rectangle(18,144,510,56),Text=Guard.Enrolled?"Key stored. Disconnect here and revoke the key in the dashboard to retire this server.":"Reporting is off."};
+            var remove=new Button {Bounds=new Rectangle(18,210,144,36),Text="Disconnect",Enabled=Guard.Enrolled};
+            var save=new Button {Bounds=new Rectangle(378,210,150,36),Text="Connect"};
+            bool busy=false;
+            dialog.FormClosing+=delegate(object o,FormClosingEventArgs e){ e.Cancel=busy; };
+            remove.Click+=delegate {
+                try { Guard.Disconnect(); note.Text="Reporting disabled. Revoke the endpoint key on the dashboard."; dialog.Close(); }
+                catch { status.Text="Could not remove the local key."; }
+            };
+            save.Click+=async delegate {
+                var token=key.Text.Trim(); key.Clear(); key.ClearUndo();
+                busy=true; save.Enabled=remove.Enabled=false; status.Text="Sending registration and current blocks...";
+                try {
+                    await System.Threading.Tasks.Task.Run(()=>Guard.Enroll(token));
+                    status.Text="Registered successfully. The service will send reports automatically.";
+                } catch(ArgumentException) { status.Text="Paste the 64-character endpoint key from the dashboard."; }
+                catch { status.Text="Registration failed. Check the endpoint key, tunnel route, local lists and permissions."; }
+                finally { token=null; busy=false; save.Enabled=true; remove.Enabled=Guard.Enrolled; }
+            };
+            dialog.Controls.AddRange(new Control[]{link,info,key,status,remove,save});
+            dialog.ShowDialog(this);
+        }
     }
     void Publishing(object sender,EventArgs args) {
         using(var dialog=new Form {Text="GitHub publishing",Icon=Icon,Font=Font,BackColor=BackColor,

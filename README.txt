@@ -1,4 +1,4 @@
-RDPGuard 3.5.1 | Windows Server x64
+RDPGuard 3.6.0 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -146,3 +146,8 @@ References
 https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625
 https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-set
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
+
+Fleet management
+Open https://rdpguard.craythornesecurity.com and sign in as the fleet administrator. Create a unique endpoint key for each server. Within 24 hours open Manager, select Fleet, paste the key and select Connect. The server name is bound on first use. Revoke the old key and issue a fresh one after a rename. Disconnect locally and revoke the dashboard key when retiring a server.
+
+Reporting is off until enrollment. The service sends its machine name, version and current public blocked IPs (including imports) over HTTPS every five minutes. Trusted addresses and local subnets are excluded. Reports replace only that endpoint's snapshot, up to 65,536 addresses. The dashboard marks reports stale after 15 minutes. See Guard.log for errors. GitHub sharing and local enforcement remain independent. Protect Fleet.dpapi and do not clone it between servers.
