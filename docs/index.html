@@ -3,7 +3,13 @@
 & {
     $ErrorActionPreference = 'Stop'
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $script = Invoke-RestMethod 'https://raw.githubusercontent.com/henrycraythorne/RDPGuard/main/Deploy.ps1'
+    # The bootstrap is immutable. It discovers and verifies newer signed releases.
+    $script = Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/henrycraythorne/RDPGuard/04d6922bcee4851321d72a11cee4947909b34d7b/Deploy.ps1'
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script))).Replace('-','')
+        if ($hash -cne 'F840081586727C889EE7E38868D9F4E4CA0B52A2E93EFBA9805DFC1AFCCD3736') { throw 'RDPGuard bootstrap hash mismatch.' }
+    } finally { $sha.Dispose() }
     & ([scriptblock]::Create($script))
 }
 # </pre>
