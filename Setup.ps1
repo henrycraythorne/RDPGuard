@@ -1,6 +1,6 @@
 #Requires -RunAsAdministrator
 #Requires -Version 5.1
-param([switch]$Remove,[switch]$AskSharing,[switch]$Type10Only)
+param([switch]$Remove,[switch]$AskSharing,[switch]$Type10Only,[switch]$FleetRemoval)
 # Older Deploy.ps1 versions pass -AskSharing. Accept it without prompting.
 $ConfirmPreference='None'
 $ErrorActionPreference='Stop'
@@ -24,7 +24,7 @@ function Remove-ManagerShortcut([string]$folder) {
 $installedFiles=New-Object 'System.Collections.Generic.List[string]'
 function Install-Manager {
     $manager=Join-Path $dir 'Manager.exe'
-    foreach ($file in 'Manager.exe','Deploy.ps1') {
+    foreach ($file in 'Manager.exe','Deploy.ps1','Setup.ps1') {
         $target=Join-Path $dir $file
         $staged=$target+'.next'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $staged -Force
@@ -60,6 +60,10 @@ function Invoke-ServiceCommand {
     if ($LASTEXITCODE) { throw "Service configuration error $LASTEXITCODE" }
 }
 if ($Remove) {
+    if ($FleetRemoval) {
+        $policy=Join-Path $dir 'managed.policy'
+        if (!(Test-Path -LiteralPath $policy) -or (Get-FileHash -LiteralPath $policy).Hash -ne 'D1688FFBABB5F82BE0D03782156889A14A223E66C0F9B3DEF299E5088CFCC169') { throw 'Managed policy missing.' }
+    }
     if ($service) {
         if (!$service.PathName.StartsWith(('"' + $exe + '"'))) { throw 'Service path mismatch' }
         Stop-Service RdpGuard
@@ -67,6 +71,10 @@ if ($Remove) {
     }
     Remove-ManagerShortcut $desktop
     Remove-ManagerShortcut $publicDesktop
+    foreach ($name in 'managed.policy','FleetReceipt.json') {
+        $item=Join-Path $dir $name
+        if (Test-Path -LiteralPath $item -PathType Leaf) { Remove-Item -LiteralPath $item -Force }
+    }
     $auto=Join-Path $dir 'FleetAuto.dpapi'
     if (Test-Path -LiteralPath $auto) { Remove-Item -LiteralPath $auto -Force }
     $fleet=Join-Path $dir 'Fleet.dpapi'

@@ -134,9 +134,10 @@ partial class Guard {
         string sha;
         return DecodeList(FetchText(Endpoint+"?ref="+rev,2000000),out sha);
     }
-    static int ImportIPs(HashSet<string> shared,LocalNetworks local=null) {
+    static int ImportIPs(HashSet<string> shared,LocalNetworks local=null,bool fleet=false) {
         local=local??LocalNetworks.Read();
         // Fetch historical data outside the file lock. Re-read local lists after the network call.
+        if(fleet && File.Exists(Legacy)) throw new IOException("Waiting for legacy unblock migration.");
         var prior=File.Exists(Legacy)?LegacySnapshot(shared):null;
         using(ListLock()) {
             string raw=File.ReadAllText(Block);
@@ -150,8 +151,9 @@ partial class Guard {
             var trusted=ListIPs(true);
             excluded.UnionWith(trusted);
             var add=shared.Except(excluded).Where(ip=>!local.Contains(ip)).OrderBy(x=>x).ToArray();
+            if(fleet && current.Count+add.Length>65536) throw new IOException("Fleet exceeds report capacity.");
             if(add.Length>0) {
-                File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add.Select(Stamped))+Environment.NewLine);
+                File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add.Select(ip=>Sourced(ip,fleet?"fleet":"github")))+Environment.NewLine);
                 if(File.ReadAllText(Block)!=raw || !trusted.SequenceEqual(ListIPs(true)))
                     throw new IOException("Lists changed during import.");
                 File.Replace(Block+".tmp",Block,null);
@@ -232,9 +234,12 @@ partial class Guard {
             File.Delete(PendingImport);
         }
     }
-    static HashSet<string> Publishable() {
+    static HashSet<string> Publishable(bool forFleet=false) {
         var local=LocalNetworks.Read();
         var ips=Eligible(ListIPs(false),ListIPs(true));
+        if(!forFleet) foreach(string line in File.ReadLines(Block))
+            if(line.Contains("# source=targeted ") || line.Contains("# source=fleet "))
+                ips.Remove(Address(line.Split('#')[0].Trim()));
         ips.RemoveWhere(local.Contains);
         return ips;
     }

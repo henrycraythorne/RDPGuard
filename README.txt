@@ -1,4 +1,4 @@
-RDPGuard 3.6.1 | Windows Server x64
+RDPGuard 3.7.0 | Windows Server x64
 
 Fleet reporting is automatic on install and upgrade. The service sends the machine name, version and public blocked IPs to https://rdpguard.craythornesecurity.com every five minutes. To opt out, use Manager > Fleet > Disconnect or create Fleet.disabled in the installation directory before setup.
 ==============================
@@ -149,7 +149,13 @@ https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/ev
 https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-set
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
 
-Fleet management
-New and updated installations automatically register at https://rdpguard.craythornesecurity.com on service startup. No prompt or shared key is needed. Every five minutes the service reports this server's machine name, version and current public blocked IPs, including imported addresses. Local networks and trusted IPs are excluded. The fleet operator can view this information. Automatic reports are unverified and shown separately from trusted reports. They never feed the GitHub list or local firewall through fleet management.
+Fleet management and shared protection
+Every connected installation registers and sends its machine name, RDPGuard version, current public blocked IPs and source indicators to https://rdpguard.craythornesecurity.com. It reports firewall profile and managed-policy status when polling for jobs. Use Manager > Fleet > Disconnect to opt out, or create Fleet.disabled under Program Files\RdpGuard before installing. Protect FleetAuto.dpapi and Fleet.dpapi. Never copy them between machines.
 
-An existing administrator-issued key remains trusted. To use a trusted key instead, create one in the dashboard and enter it under Manager > Fleet within 24 hours. Retire any old dashboard entry. Disconnect in Manager disables reporting across upgrades. To disable before installation, create Fleet.disabled in the RdpGuard folder under Program Files. Earlier versions left no marker when disconnected. Protect FleetAuto.dpapi and Fleet.dpapi and never clone them between servers. Removing machine credentials and reinstalling creates a new identity. Check Guard.log for registration or retry messages. The report limit is 65,536 addresses.
+The service reports and merges the central list on first startup, then every five minutes. It retries connectivity errors in one minute. All registered installations can download the public IP feed. Only trusted machines contribute to the feed. Verify each machine before selecting Approve. A self-reported machine name does not prove ownership. Approval keeps the existing key and adds the machine's eligible sources to the central list. Revoke stops access and cancels pending actions. Previous imports remain on other machines.
+
+A local removal, including a targeted dashboard removal, overrides imports from both Fleet and GitHub on that server. Keep BlockHistory.txt. A new local failure threshold can still re-block the address. Use Allowed IPs for a permanent exemption. Allowed addresses and local interface ranges are never imported. Per-endpoint dashboard blocks stay on that machine. The central feed retains eligible historical blocks after removal from a server. The reporting limit is 65,536 public addresses per endpoint. Check Guard.log for errors.
+
+The central database retains distinct server and IP associations. Detected means RDPGuard observed the failed-login threshold, including evidence recovered from retained Guard logs. Legacy, manually entered, GitHub, fleet and endpoint-only entries are not proof of an attack. Fleet and targeted copies do not become new shared sources. Last report is the last snapshot showing that address, not the time of a login attempt.
+
+Trusted devices check for endpoint-specific actions about every minute. Manage can add or remove a public IP or check for a newer signed GitHub release. Commands expire after 24 hours. Firewall profile changes and uninstall expire after 30 minutes, require the fleet administrator key again and require the separate private managed.policy on the target. Never publish this file. Remote uninstall uses the installed setup removal procedure, which removes the service, credentials and RDPGuard rules but retains installation files and logs. An action marked started means the helper launched. Verify the updated version or removal separately.

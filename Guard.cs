@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.7.0.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -255,7 +255,7 @@ partial class Guard : ServiceBase {
                         throw new IOException("Lists edited during scan. Retrying.");
                     using(var writer=new StreamWriter(file,reader.CurrentEncoding)) {
                         writer.WriteLine();
-                        foreach(string ip in additions) writer.WriteLine(Stamped(ip));
+                        foreach(string ip in additions) writer.WriteLine(Sourced(ip,"detected"));
                     }
                 }
                 foreach(string ip in additions) Log("Added "+ip+" after reaching the failed logon threshold");
@@ -424,6 +424,20 @@ partial class Guard : ServiceBase {
             Check(ImportIPs(sample,fake)==1 && File.ReadAllText(Trust)==trustBefore);
             Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","208.67.222.222"}));
             Console.WriteLine("Passed hourly scheduling, retry, GUI and file removal, upgrade, trusted IP and new-only import tests.");
+            Check(ImportIPs(new HashSet<string>{"9.9.9.9","8.8.8.8","8.8.4.4"},fake,true)==1);
+            Check(!Publishable().Contains("8.8.4.4") && Publishable(true).Contains("8.8.4.4"));
+            var job=new FleetJob{id=1,action="unblock",arg="8.8.4.4",expires=DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeMilliseconds()};
+            System.Diagnostics.ProcessStartInfo cmd;
+            Check(ApplyJob(job,out cmd)=="applied" && ImportIPs(new HashSet<string>{"8.8.4.4"},fake,true)==0);
+            job.action="block";
+            Check(ApplyJob(job,out cmd)=="applied" && !Publishable().Contains(job.arg));
+            Check(FleetPayload().Contains("T"));
+            foreach(string action in new[]{"profile-off","profile-on","uninstall","unknown"}) {
+                job.action=action;job.arg=action=="uninstall"?"":"Public";
+                Check(ApplyJob(job,out cmd)=="denied" && cmd==null);
+            }
+            Check(ProfileNumber("Private")==2 && ProfileNumber("Public")==4 && ProfileNumber("Domain")==1);
+            Console.WriteLine("Passed fleet overrides, endpoint-only blocks and managed policy denial tests.");
         } finally {
             Directory.SetCurrentDirectory(cwd);
             foreach(string f in new[]{State,Block,Trust,Ledger,Legacy,"Lists.lock",PendingImport,"Guard.log"}) File.Delete(Path.Combine(tmp,f));

@@ -15,3 +15,6 @@ Import.pending
 Manager.update
 BlockHistory.txt
 Import.legacy
+managed.policy
+FleetReceipt.json
+Fleet.disabled

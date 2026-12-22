@@ -17,6 +17,7 @@ partial class Guard {
     static string Stamped(string ip) {
         return ip+AddedTag+DateTime.UtcNow.ToString("o",System.Globalization.CultureInfo.InvariantCulture);
     }
+    static string Sourced(string ip,string origin) { return Stamped(ip+" # source="+origin); }
     // Read the machine configuration even when RDP redirects the session time zone.
     internal static TimeZoneInfo ServerZone() {
         try {
@@ -79,7 +80,7 @@ partial class Guard {
     internal static string[] ListIPs(bool allow) {
         return Parse(File.ReadAllText(allow?Trust:Block)).OrderBy(x=>x).ToArray();
     }
-    internal static void Edit(bool allow,bool add,string input) {
+    internal static void Edit(bool allow,bool add,string input,bool remote=false) {
         string ip=Address(input.Trim());
         if(ip==null) throw new FormatException("Enter a single valid IPv4 or IPv6 address.");
         using(ListLock()) {
@@ -89,10 +90,16 @@ partial class Guard {
             if(add) {
                 if(!allow && LocalNetworks.Read().Contains(ip)) throw new InvalidOperationException("This IP is automatically allowed on a local interface.");
                 if(ListIPs(!allow).Contains(ip)) throw new InvalidOperationException("Remove this IP from the other list first.");
-                if(!values.Add(ip)) throw new InvalidOperationException("This address is already listed.");
-                lines.Add(Stamped(ip));
+                if(!values.Add(ip)) {
+                    if(remote) return;
+                    throw new InvalidOperationException("This address is already listed.");
+                }
+                lines.Add(allow?Stamped(ip):Sourced(ip,remote?"targeted":"local"));
             } else {
-                if(!values.Contains(ip)) throw new InvalidOperationException("Address already removed.");
+                if(!values.Contains(ip)) {
+                    if(remote && !allow) { Remember(new[]{ip}); return; }
+                    throw new InvalidOperationException("Address already removed.");
+                }
                 if(!allow) Remember(new[]{ip});
                 lines.RemoveAll(line=>Address(line.Split('#')[0].Trim())==ip);
             }
