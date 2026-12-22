@@ -46,7 +46,7 @@ partial class Guard {
     }
     internal static Tuple<string,string>[] Rows(bool allow,TimeZoneInfo zone=null) {
         zone=zone??ServerZone();
-        var rows=new System.Collections.Generic.Dictionary<string,string>();
+        var rows=new System.Collections.Generic.Dictionary<string,DateTime?>();
         foreach(string line in File.ReadAllLines(allow?Trust:Block)) {
             string value=line.Split('#')[0].Trim();
             if(value.Length==0) continue;
@@ -55,14 +55,24 @@ partial class Guard {
             if(rows.ContainsKey(ip)) continue;
             int pos=line.IndexOf(AddedTag,StringComparison.Ordinal);
             DateTime utc;
-            string shown="Unknown";
+            DateTime? added=null;
             if(pos>=0 && DateTime.TryParseExact(line.Substring(pos+AddedTag.Length).Trim(),"o",
                 System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind,out utc)
                 && utc.Kind==DateTimeKind.Utc)
-                shown=ServerTime(utc,zone);
-            rows.Add(ip,shown);
+                added=utc;
+            rows.Add(ip,added);
         }
-        return rows.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>Tuple.Create(x.Key,x.Value)).ToArray();
+        // Order before formatting so clock changes and sub-second times retain their true order.
+        var ordered=allow ? rows.OrderBy(x=>x.Key,StringComparer.Ordinal)
+                          : rows.OrderByDescending(x=>x.Value).ThenBy(x=>x.Key,StringComparer.Ordinal);
+        return ordered.Select(x=>Tuple.Create(x.Key,x.Value.HasValue?ServerTime(x.Value.Value,zone):"Unknown")).ToArray();
+    }
+    internal static Tuple<string,string>[] FilterRows(Tuple<string,string>[] rows,string query) {
+        string q=query.Trim();
+        if(q.Length==0) return rows;
+        string exact=Address(q);
+        return rows.Where(row=>exact!=null ? row.Item1==exact :
+            row.Item1.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
     }
     internal static string[] ListIPs(bool allow) {
         return Parse(File.ReadAllText(allow?Trust:Block)).OrderBy(x=>x).ToArray();
@@ -129,6 +139,19 @@ partial class Guard {
         string tmp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString())).FullName;
         try {
             Directory.SetCurrentDirectory(tmp);
+            File.WriteAllLines(Block,new[]{
+                "192.0.2.2",
+                "192.0.2.1 # added=2026-01-01T00:00:00.0000010Z",
+                "2001:db8::4 # added=2026-01-02T00:00:00.0000000Z",
+                "192.0.2.11 # added=2026-01-01T00:00:00.0000020Z"});
+            var sorted=Rows(false);
+            Check(sorted.Select(r=>r.Item1).SequenceEqual(new[]{"2001:db8::4","192.0.2.11","192.0.2.1","192.0.2.2"}));
+            Check(FilterRows(sorted," 192.0.2.1 ").Single().Item1=="192.0.2.1");
+            Check(FilterRows(sorted,"192.0.2.").Length==3 && FilterRows(sorted,"DB8").Length==1);
+            Check(FilterRows(sorted,"2001:0DB8:0:0:0:0:0:4").Single().Item1=="2001:db8::4");
+            Check(FilterRows(sorted,"::ffff:192.0.2.11").Single().Item1=="192.0.2.11");
+            Check(FilterRows(sorted,"missing").Length==0 && FilterRows(sorted,"").SequenceEqual(sorted));
+            Console.WriteLine("Passed newest-first order, unknown dates last, exact and partial IP search and clearing.");
             File.WriteAllText(Block,"# comment\r\n192.0.2.5");
             var testZone=TimeZoneInfo.CreateCustomTimeZone("test",TimeSpan.FromMinutes(330),"test","test");
             File.WriteAllText(Trust,"2001:db8::3 # added=2026-12-31T21:34:56.0000000Z");

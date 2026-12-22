@@ -1,4 +1,4 @@
-# RDPGuard 3.3.0
+# RDPGuard 3.3.1
 
 A Windows service and desktop manager for blocking repeated failed logons.
 RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
@@ -97,6 +97,11 @@ timestamps show Unknown. RDPGuard stores the UTC instant as an inline
 entries contain only the IP. Audit timestamps in Guard.log remain UTC.
 
 ## Manage addresses
+
+Blocked IPs appear newest first, with unknown timestamps last. Allowed IPs
+remain alphabetical. Press Ctrl+F to search both lists. A full IP matches
+exactly, while partial text filters as you type. The filter stays active on
+refresh. Press Escape in the search box or click Clear to show all IPs.
 
 Setup places the shortcut on the desktop of the administrator running setup.
 Upgrades remove the legacy Public Desktop shortcut. SYSTEM installs skip shortcut creation.

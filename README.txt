@@ -1,4 +1,4 @@
-RDPGuard 3.3.0 | Windows Server x64
+RDPGuard 3.3.1 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -47,6 +47,11 @@ without a locally supplied token. Unblocking stays local.
 
 Desktop manager and updates
 ---------------------------
+Blocked IPs appear newest first, with unknown timestamps last. Allowed IPs
+remain alphabetical. Press Ctrl+F to search both lists. A full IP matches
+exactly, while partial text filters as you type. The filter stays active on
+refresh. Press Escape in the search box or click Clear to show all IPs.
+
 Setup places the shortcut on the desktop of the administrator running setup.
 Upgrades remove the legacy Public Desktop shortcut. SYSTEM installs skip shortcut creation.
 Open RDPGuard Manager from the desktop as administrator. Add or remove
