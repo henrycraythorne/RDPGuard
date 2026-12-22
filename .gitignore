@@ -13,3 +13,5 @@ UpdateStatus.txt
 *.next
 Import.pending
 Manager.update
+BlockHistory.txt
+Import.legacy

@@ -37,7 +37,9 @@ partial class Guard {
     }
     static string Request(string token,string body) {
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-        var req=(HttpWebRequest)WebRequest.Create(Endpoint+(body==null?"?ref=blocklist":""));
+        var req=(HttpWebRequest)WebRequest.Create(Endpoint+(body==null?"?ref=blocklist&check="+Guid.NewGuid().ToString("N"):""));
+        req.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+        req.Headers[HttpRequestHeader.CacheControl]="no-cache, no-store";
         req.UserAgent="RDPGuard-SharedList"; req.Accept="application/vnd.github+json";
         req.AllowAutoRedirect=false; req.Timeout=20000; req.ReadWriteTimeout=20000;
         if(token!=null) req.Headers[HttpRequestHeader.Authorization]="Bearer "+token;
@@ -77,16 +79,84 @@ partial class Guard {
         return new JavaScriptSerializer().Serialize(new {message="Merge RDPGuard public blocklist",branch="blocklist",
             sha=sha,content=Convert.ToBase64String(bytes)});
     }
+    // A public address seen on the local blocklist and now absent was unblocked.
+    // Only the importer consults this ledger. New local attacks can still qualify.
+    const string Ledger="BlockHistory.txt", Legacy="Import.legacy";
+    static HashSet<string> Known() {
+        return File.Exists(Ledger)?Parse(File.ReadAllText(Ledger)):new HashSet<string>();
+    }
+    // Callers hold ListLock. Atomic replacement also protects against interrupted upgrades.
+    static void Remember(IEnumerable<string> addresses) {
+        var known=Known();
+        int count=known.Count;
+        known.UnionWith(addresses.Where(PublicIP));
+        if(known.Count==count && File.Exists(Ledger)) return;
+        File.WriteAllLines(Ledger+".tmp",known.OrderBy(ip=>ip,StringComparer.Ordinal));
+        if(File.Exists(Ledger)) File.Replace(Ledger+".tmp",Ledger,null);
+        else File.Move(Ledger+".tmp",Ledger);
+    }
+    static void PrepareLegacyImport() {
+        using(ListLock()) {
+            if(File.Exists(Legacy) || File.Exists(Ledger)) return;
+            DateTime cutoff=DateTime.MinValue;
+            var prior=new HashSet<string>();
+            foreach(string file in new[]{"Guard.old.log","Guard.log"}) {
+                if(!File.Exists(file)) continue;
+                foreach(string line in File.ReadLines(file)) {
+                    int space=line.IndexOf(' ');
+                    if(space<=0) continue;
+                    string detail=line.Substring(space+1);
+                    if(detail.StartsWith("Added ",StringComparison.Ordinal)) {
+                        string ip=Address(detail.Split(' ')[1]);
+                        if(ip!=null) prior.Add(ip);
+                    }
+                    DateTime stamp;
+                    if(detail.StartsWith("Shared list imported.",StringComparison.Ordinal) &&
+                        DateTime.TryParseExact(line.Substring(0,space),"o",System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.RoundtripKind,out stamp) && stamp>cutoff) cutoff=stamp;
+                }
+            }
+            // Never guess that an absent legacy block is safe to restore.
+            string boundary=cutoff==DateTime.MinValue ? "baseline" :
+                cutoff.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ",System.Globalization.CultureInfo.InvariantCulture);
+            File.WriteAllText(Legacy,boundary);
+            Remember(prior.Concat(ListIPs(false)));
+        }
+    }
+    static HashSet<string> LegacySnapshot(HashSet<string> shared) {
+        string boundary=File.ReadAllText(Legacy).Trim();
+        if(boundary=="baseline") return shared;
+        string url="https://api.github.com/repos/henrycraythorne/RDPGuard/commits?sha=blocklist&path=shared.txt&per_page=1&until="+Uri.EscapeDataString(boundary);
+        var commits=new JavaScriptSerializer().Deserialize<Dictionary<string,object>[]>(FetchText(url,131072));
+        if(commits.Length==0) return shared;
+        string rev=(string)commits[0]["sha"];
+        if(!System.Text.RegularExpressions.Regex.IsMatch(rev,@"\A[0-9a-f]{40}\z")) throw new FormatException("Invalid blocklist commit.");
+        string sha;
+        return DecodeList(FetchText(Endpoint+"?ref="+rev,2000000),out sha);
+    }
     static int ImportIPs(HashSet<string> shared,LocalNetworks local=null) {
         local=local??LocalNetworks.Read();
+        // Fetch historical data outside the file lock. Re-read local lists after the network call.
+        var prior=File.Exists(Legacy)?LegacySnapshot(shared):null;
         using(ListLock()) {
-            var both=Parse(File.ReadAllText(Block)); both.UnionWith(ListIPs(true));
-            var add=shared.Except(both).Where(ip=>!local.Contains(ip)).OrderBy(x=>x).ToArray();
+            string raw=File.ReadAllText(Block);
+            var current=Parse(raw);
+            if(prior!=null && File.Exists(Legacy)) {
+                Remember(prior.Except(ListIPs(true)).Where(ip=>!local.Contains(ip)));
+                File.Delete(Legacy);
+            }
+            var excluded=Known();
+            excluded.UnionWith(current);
+            var trusted=ListIPs(true);
+            excluded.UnionWith(trusted);
+            var add=shared.Except(excluded).Where(ip=>!local.Contains(ip)).OrderBy(x=>x).ToArray();
             if(add.Length>0) {
-                string raw=File.ReadAllText(Block);
                 File.WriteAllText(Block+".tmp",raw+Environment.NewLine+String.Join(Environment.NewLine,add.Select(Stamped))+Environment.NewLine);
+                if(File.ReadAllText(Block)!=raw || !trusted.SequenceEqual(ListIPs(true)))
+                    throw new IOException("Lists changed during import.");
                 File.Replace(Block+".tmp",Block,null);
             }
+            Remember(current.Concat(add));
             return add.Length;
         }
     }
@@ -132,7 +202,11 @@ partial class Guard {
         Log(message);
     }
     static void SharingCommand(string command) {
-        if(command=="--install-import") { InstallImport(ReadPublicList); return; }
+        if(command=="--install-import" || command=="--upgrade-import") {
+            if(command=="--upgrade-import") PrepareLegacyImport();
+            InstallImport(ReadPublicList);
+            return;
+        }
         if(command=="--disable-sharing") { DisableSharing(); Console.WriteLine("Publishing disabled."); return; }
         string token=null;
         if(command=="--configure") {
@@ -164,13 +238,21 @@ partial class Guard {
         ips.RemoveWhere(local.Contains);
         return ips;
     }
+    static TimeSpan ImportInterval() {
+        return File.Exists(PendingImport)?TimeSpan.FromMinutes(5):TimeSpan.FromHours(1);
+    }
+    void ImportLoop() {
+        do {
+            try { InstallImport(ReadPublicList,false); }
+            catch(Exception ex) { Log("GitHub import error: "+ex.GetType().Name); }
+        } while(!stop.WaitOne(ImportInterval()));
+    }
     void PublishLoop() {
         HashSet<string> sent=null;
         DateTime next=DateTime.MinValue;
         do {
             try {
-                if(File.Exists(PendingImport) && File.GetLastWriteTimeUtc(PendingImport)<=DateTime.UtcNow.AddMinutes(-5))
-                    InstallImport(ReadPublicList);
+
                 if(!File.Exists(KeyFile)) { sent=null; continue; }
                 HashSet<string> local;
                 using(ListLock()) local=Publishable();

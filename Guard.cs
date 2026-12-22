@@ -8,7 +8,7 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.5.1.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
@@ -233,6 +233,7 @@ partial class Guard : ServiceBase {
         using (ListLock()) Scan();
     }
     string lastNetworks;
+    HashSet<string> recorded;
     void Scan() {
         var local=LocalNetworks.Read();
         string raw=File.ReadAllText(Block);
@@ -265,6 +266,12 @@ partial class Guard : ServiceBase {
             ClearReader(); history=null; Log("Monitor error: "+ex.Message);
             blocked=Parse(File.ReadAllText(Block));
         }
+        if(recorded==null || !recorded.SetEquals(blocked)) {
+            try {
+                Remember(blocked);
+                recorded=new HashSet<string>(blocked);
+            } catch(Exception ex) { Log("Could not save block history: "+ex.Message); }
+        }
         blocked.ExceptWith(trusted);
         blocked.RemoveWhere(local.Contains);
 
@@ -280,6 +287,8 @@ partial class Guard : ServiceBase {
     protected override void OnStart(string[] args) {
         var updater=new Thread(new ThreadStart(CheckUpdates)) { IsBackground=true };
         updater.Start();
+        var imports=new Thread(new ThreadStart(ImportLoop)) { IsBackground=true };
+        imports.Start();
         var sharing=new Thread(new ThreadStart(PublishLoop)) { IsBackground=true };
         sharing.Start();
         worker=new Thread(delegate() {
@@ -379,6 +388,7 @@ partial class Guard : ServiceBase {
             var sample=new HashSet<string>{"8.8.8.8","9.9.9.9"};
             InstallImport(delegate { throw new IOException("Simulated offline installation"); },false);
             Check(File.Exists(PendingImport) && Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1"}));
+            Check(ImportInterval()==TimeSpan.FromMinutes(5));
             InstallImport(()=>sample,false);
             var imported=Rows(false).Single(r=>r.Item1=="9.9.9.9");
             Check(imported.Item2!="Unknown" && Rows(false).Single(r=>r.Item1==ip).Item2=="Unknown");
@@ -388,10 +398,34 @@ partial class Guard : ServiceBase {
             lan.Add(IPAddress.Parse("1.1.1.1"),24);
             Check(ImportIPs(new HashSet<string>{"1.1.1.1"},lan)==0);
             Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","9.9.9.9"}));
-            Console.WriteLine("Passed offline retry, historical checkpoint migration, trusted import, local preservation and duplicate import.");
+            Check(ImportInterval()==TimeSpan.FromHours(1));
+            string trustBefore=File.ReadAllText(Trust);
+            Edit(false,false,"::ffff:9.9.9.9");
+            Check(Known().Contains("9.9.9.9"));
+            var fake=new LocalNetworks();
+            sample.Add("4.2.2.2");
+            Check(ImportIPs(sample,fake)==1);
+            Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","4.2.2.2"}));
+            File.WriteAllText(Block,"192.0.2.1\n");
+            PrepareLegacyImport();
+            Check(!File.Exists(Legacy) && ImportIPs(sample,fake)==0);
+            Check(File.ReadAllText(Trust)==trustBefore);
+            Edit(false,true,"9.9.9.9");
+            Check(Parse(File.ReadAllText(Block)).Contains("9.9.9.9"));
+            Edit(false,false,"9.9.9.9");
+            Check(ImportIPs(sample,fake)==0);
+            File.Delete(Ledger);
+            File.WriteAllText("Guard.log","2025-01-01T00:00:00.0000000Z Added 9.9.9.9 after five failures\n");
+            PrepareLegacyImport();
+            Check(Known().Contains("9.9.9.9") && File.ReadAllText(Legacy)=="baseline");
+            Check(ImportIPs(sample,fake)==0);
+            sample.Add("208.67.222.222");
+            Check(ImportIPs(sample,fake)==1 && File.ReadAllText(Trust)==trustBefore);
+            Check(Parse(File.ReadAllText(Block)).SetEquals(new[]{"192.0.2.1","208.67.222.222"}));
+            Console.WriteLine("Passed hourly scheduling, retry, GUI and file removal, upgrade, trusted IP and new-only import tests.");
         } finally {
             Directory.SetCurrentDirectory(cwd);
-            foreach(string f in new[]{State,Block,Trust,"Lists.lock",PendingImport,"Guard.log"}) File.Delete(Path.Combine(tmp,f));
+            foreach(string f in new[]{State,Block,Trust,Ledger,Legacy,"Lists.lock",PendingImport,"Guard.log"}) File.Delete(Path.Combine(tmp,f));
             Directory.Delete(tmp);
         }
         Probe("Application");
@@ -403,7 +437,7 @@ partial class Guard : ServiceBase {
     static void Main(string[] args) {
         if(args.Contains("--test")) { Test(); return; }
         Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
-        if(args.Contains("--install-import") || args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
+        if(args.Contains("--upgrade-import") || args.Contains("--install-import") || args.Contains("--import") || args.Contains("--configure") || args.Contains("--disable-sharing") || args.Contains("--check-list")) {
             try { SharingCommand(args[0]); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode=1; }
             return;
         }

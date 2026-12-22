@@ -1,4 +1,4 @@
-RDPGuard 3.5.0 | Windows Server x64
+RDPGuard 3.5.1 | Windows Server x64
 ==============================
 
 Upgrade from a previous version
@@ -37,13 +37,12 @@ may override auditing or ignore local firewall rules.
 
 GitHub sharing
 ----------------
-Setup merges the shared list on every install and upgrade. Trusted IPs are
-skipped. Failed imports retry every five minutes until successful. Setup does
-not ask about publishing. Existing publisher settings are retained. Use
-Allowed for permanent exceptions as upgrades may restore removed shared IPs.
-Review README.md for the token permissions, privacy implications, manual
-import and configuration after a GUI upgrade. No publisher is enabled
-without a locally supplied token. Unblocking stays local.
+The service checks GitHub on startup and hourly without a token. Imports
+only add new blocks, skipping allowed addresses, local ranges and removed
+blocks. Failed imports retry in five minutes. Keep BlockHistory.txt to
+preserve local removals. New local attacks can still trigger a block. Use
+Allowed to permanently exempt an address. Publishing is optional.
+See README.md for migration from older versions and recovery limits.
 
 Automatic local networks
 ------------------------

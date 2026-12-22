@@ -51,7 +51,8 @@ function Install-Manager {
 function Import-PublishedBlocks {
     # Run before the first service start, or against the validated upgrade binary.
     param([string]$Binary)
-    & $Binary --install-import
+    if ($service) { & $Binary --upgrade-import }
+    else { & $Binary --install-import }
     if ($LASTEXITCODE) { throw 'Could not import the shared blocklist or schedule a retry.' }
 }
 function Invoke-ServiceCommand {

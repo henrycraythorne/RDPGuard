@@ -1,4 +1,4 @@
-# RDPGuard 3.5.0
+# RDPGuard 3.5.1
 
 A Windows service and desktop manager for blocking repeated failed logons.
 RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
@@ -40,18 +40,31 @@ A large backfill can delay live processing. Watch Guard.log for completion.
 
 **Review TrustedIPs.txt before upgrading.** Formerly removed addresses can
 qualify again on this first scan. An old IP may have a different owner today.
-Blocking resets the counter. After migration, unblocking starts a fresh count and survives normal service restarts. Allowed IPs are excluded. A later shared import may restore a public IP.
+Blocking resets the counter. After migration, unblocking starts a fresh count and survives normal service restarts. Allowed IPs are excluded. Shared imports respect local removals.
 Do not delete History.xml unless you intend to repeat the scan.
 
 ## Shared GitHub blocklist
 
 [View the public list](https://github.com/henrycraythorne/RDPGuard/blob/blocklist/shared.txt).
-Every installation and upgrade automatically imports the published list. Setup never asks for a token. New installations do not publish unless configured separately.
+The service pulls the shared list at startup and every hour without a token.
+An import failure leaves local monitoring active and retries in five minutes.
+See Guard.log for import results. Publishing is optional and separate.
 
-* **Import** merges a snapshot into local blocks, skipping trusted addresses.
-  Reading requires internet access and no token. Local lists are preserved.
-  If the import fails, local protection continues and the service retries every five minutes until successful. There is no ongoing subscription. Upgrading or importing again can restore
-  local removals. Add permanent exemptions to Allowed.
+* **Import** adds missing public IPs without changing existing entries, timestamps,
+  trusted addresses or automatic local exemptions. Removing an IP from GitHub
+  does not remove it locally. Removing a block locally, through the manager or
+  by deleting its line in BlockedIPs.txt, prevents shared imports from adding
+  it back. This also applies to setup, upgrades and manual imports. Keep the
+  server-only BlockHistory.txt file with your lists. It records previously
+  blocked public addresses. An address in that history but absent from the
+  active list is excluded from imports. A fresh local attack can still meet
+  the blocking rules. Use Allowed for a permanent exemption.
+* **First upgrade from older builds** uses local logs and the GitHub list as
+  of the last recorded successful import to infer earlier removals. If that
+  timestamp is missing, the current shared list is marked as already seen.
+  This can skip pre-existing shared IPs on that first upgrade. Later new
+  entries are imported normally. Older edits with no surviving record cannot
+  always be reconstructed. Fresh installs still import the full shared list.
 * **Publish** merges eligible public addresses from all participating servers
   into shared.txt on the blocklist branch. This includes manually blocked IPs.
   Unblocking locally never removes a shared entry. History is public even if

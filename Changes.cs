@@ -93,10 +93,12 @@ partial class Guard {
                 lines.Add(Stamped(ip));
             } else {
                 if(!values.Contains(ip)) throw new InvalidOperationException("Address already removed.");
+                if(!allow) Remember(new[]{ip});
                 lines.RemoveAll(line=>Address(line.Split('#')[0].Trim())==ip);
             }
             File.WriteAllLines(path+".tmp",lines,new UTF8Encoding(false));
             File.Replace(path+".tmp",path,null);
+            if(!allow && add) Remember(new[]{ip});
         }
     }
     internal static Version ParseVersion(string text) {
@@ -213,7 +215,7 @@ partial class Guard {
             Edit(true,false,"2001:db8::1"); Check(ListIPs(true).Length==0);
         } finally {
             Directory.SetCurrentDirectory(cwd);
-            foreach(string file in new[]{Block,Trust,"Lists.lock"}) File.Delete(Path.Combine(tmp,file));
+            foreach(string file in new[]{Block,Trust,Ledger,"Lists.lock"}) File.Delete(Path.Combine(tmp,file));
             Directory.Delete(tmp);
         }
         Console.WriteLine("Passed version checks and manager add, conflict and removal tests.");
