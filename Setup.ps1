@@ -67,6 +67,8 @@ if ($Remove) {
     }
     Remove-ManagerShortcut $desktop
     Remove-ManagerShortcut $publicDesktop
+    $auto=Join-Path $dir 'FleetAuto.dpapi'
+    if (Test-Path -LiteralPath $auto) { Remove-Item -LiteralPath $auto -Force }
     $fleet=Join-Path $dir 'Fleet.dpapi'
     if (Test-Path -LiteralPath $fleet) { Remove-Item -LiteralPath $fleet -Force }
     $secret=Join-Path $dir 'GitHub.dpapi'
@@ -76,6 +78,7 @@ if ($Remove) {
     exit 0
 }
 
+Write-Host "Automatic fleet reporting sends machine name, version and public blocked IPs to rdpguard.craythornesecurity.com unless disabled via Manager > Fleet > Disconnect."
 if (!(Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
 if ((Get-Item $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected directory link' }
 

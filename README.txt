@@ -1,4 +1,6 @@
-RDPGuard 3.6.0 | Windows Server x64
+RDPGuard 3.6.1 | Windows Server x64
+
+Fleet reporting is automatic on install and upgrade. The service sends the machine name, version and public blocked IPs to https://rdpguard.craythornesecurity.com every five minutes. To opt out, use Manager > Fleet > Disconnect or create Fleet.disabled in the installation directory before setup.
 ==============================
 
 Upgrade from a previous version
@@ -148,6 +150,6 @@ https://learn.microsoft.com/en-us/windows-server/administration/windows-commands
 https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwrule-put_remoteaddresses
 
 Fleet management
-Open https://rdpguard.craythornesecurity.com and sign in as the fleet administrator. Create a unique endpoint key for each server. Within 24 hours open Manager, select Fleet, paste the key and select Connect. The server name is bound on first use. Revoke the old key and issue a fresh one after a rename. Disconnect locally and revoke the dashboard key when retiring a server.
+New and updated installations automatically register at https://rdpguard.craythornesecurity.com on service startup. No prompt or shared key is needed. Every five minutes the service reports this server's machine name, version and current public blocked IPs, including imported addresses. Local networks and trusted IPs are excluded. The fleet operator can view this information. Automatic reports are unverified and shown separately from trusted reports. They never feed the GitHub list or local firewall through fleet management.
 
-Reporting is off until enrollment. The service sends its machine name, version and current public blocked IPs (including imports) over HTTPS every five minutes. Trusted addresses and local subnets are excluded. Reports replace only that endpoint's snapshot, up to 65,536 addresses. The dashboard marks reports stale after 15 minutes. See Guard.log for errors. GitHub sharing and local enforcement remain independent. Protect Fleet.dpapi and do not clone it between servers.
+An existing administrator-issued key remains trusted. To use a trusted key instead, create one in the dashboard and enter it under Manager > Fleet within 24 hours. Retire any old dashboard entry. Disconnect in Manager disables reporting across upgrades. To disable before installation, create Fleet.disabled in the RdpGuard folder under Program Files. Earlier versions left no marker when disconnected. Protect FleetAuto.dpapi and Fleet.dpapi and never clone them between servers. Removing machine credentials and reinstalling creates a new identity. Check Guard.log for registration or retry messages. The report limit is 65,536 addresses.

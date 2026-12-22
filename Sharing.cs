@@ -162,7 +162,7 @@ partial class Guard {
     }
     static void StoreKey(string token,string target=KeyFile) {
         var principal=new WindowsPrincipal(WindowsIdentity.GetCurrent());
-        if(!principal.IsInRole(WindowsBuiltInRole.Administrator)) throw new UnauthorizedAccessException("Run as administrator to save a token.");
+        if(!WindowsIdentity.GetCurrent().IsSystem && !principal.IsInRole(WindowsBuiltInRole.Administrator)) throw new UnauthorizedAccessException("Run as administrator to save a token.");
         var acl=new FileSecurity(); acl.SetAccessRuleProtection(true,false);
         foreach(var sid in new[]{WellKnownSidType.LocalSystemSid,WellKnownSidType.BuiltinAdministratorsSid})
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid,null),FileSystemRights.FullControl,AccessControlType.Allow));

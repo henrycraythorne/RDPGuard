@@ -100,9 +100,9 @@ partial class Manager : Form {
                 StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false}) {
             var link=new LinkLabel {Text=Guard.FleetUrl,Bounds=new Rectangle(18,12,510,28)};
             link.LinkClicked+=delegate { try { System.Diagnostics.Process.Start(Guard.FleetUrl); } catch { MessageBox.Show(dialog,Guard.FleetUrl); } };
-            var info=new Label {Bounds=new Rectangle(18,44,510,54),Text="Send this server's name, RDPGuard version and current public blocked IPs every five minutes. Paste a unique endpoint key."};
+            var info=new Label {Bounds=new Rectangle(18,44,510,54),Text="Automatic enrollment sends the server name, version and public blocked IPs every five minutes. A trusted key is optional."};
             var key=new TextBox {Bounds=new Rectangle(18,104,510,30),UseSystemPasswordChar=true,AccessibleName="Endpoint key",MaxLength=128};
-            var status=new Label {Bounds=new Rectangle(18,144,510,56),Text=Guard.Enrolled?"Key stored. Disconnect here and revoke the key in the dashboard to retire this server.":"Reporting is off."};
+            var status=new Label {Bounds=new Rectangle(18,144,510,56),Text=Guard.Enrolled?(Guard.ManualFleet?"Trusted key stored.":"Automatic registration enabled. No key entry needed."):"Reporting disabled locally. Connect with a trusted key to resume."};
             var remove=new Button {Bounds=new Rectangle(18,210,144,36),Text="Disconnect",Enabled=Guard.Enrolled};
             var save=new Button {Bounds=new Rectangle(378,210,150,36),Text="Connect"};
             bool busy=false;
