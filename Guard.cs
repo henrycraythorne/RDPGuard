@@ -8,12 +8,11 @@ using System.Net;
 using System.ServiceProcess;
 using System.Threading;
 using System.Xml.Linq;
-[assembly: System.Reflection.AssemblyVersion("3.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.8.0.0")]
 
 partial class Guard : ServiceBase {
     const string Block = "BlockedIPs.txt", Trust = "TrustedIPs.txt", State = "History.xml";
     const string Group = "RdpGuard.Local.1";
-    static readonly long Window = TimeSpan.FromMinutes(10).Ticks;
     static bool network;
     static void Log(string message) {
         try {
@@ -56,30 +55,48 @@ partial class Guard : ServiceBase {
     }
     class History {
         public long cursor;
+        public Rules rules=new Rules();
+        public Dictionary<string,Pause> pauses=new Dictionary<string,Pause>();
+        public DateTime saved;
         public Dictionary<string,List<long>> hits=new Dictionary<string,List<long>>();
         public bool Hit(string ip,long time) {
+            Pause p;
+            if(pauses.TryGetValue(ip,out p) && time<p.End) return false;
             List<long> list;
             if(!hits.TryGetValue(ip,out list)) hits[ip]=list=new List<long>();
-            // Keep at most five unblocked failures. Only the rolling rule expires.
             list.Add(time);
-            if(list.Count<6 && list.Count(t=>t>=time-Window && t<=time)<5) return false;
+            if(list.Count<rules.Failures) return false;
             hits.Remove(ip);
+            int count=p==null?0:p.Count;
+            if(count<rules.Releases) {
+                pauses[ip]=new Pause{Start=time,End=time+TimeSpan.FromMinutes(rules.Minutes).Ticks,Count=count+1};
+                return false;
+            }
+            pauses.Remove(ip);
             return true;
         }
         public void Save() {
             var root=new XElement("History",new XAttribute("cursor",cursor),new XAttribute("fullScan",1),new XAttribute("lifetime",1),
+                pauses.Select(pair=>pair.Value.Serialize(pair.Key)),
                 hits.SelectMany(pair=>pair.Value.Select(t=>new XElement("Hit",new XAttribute("ip",pair.Key),t))));
             root.Save(State+".tmp");
             if(File.Exists(State)) File.Replace(State+".tmp",State,null);
             else File.Move(State+".tmp",State);
+            saved=File.GetLastWriteTimeUtc(State);
         }
         public static History Load() {
             var h=new History();
             if(File.Exists(State)) {
+                h.saved=File.GetLastWriteTimeUtc(State);
                 var root=XElement.Load(State);
                 if((string)root.Attribute("lifetime")!="1") return h; // Rebuild once from retained events.
                 h.cursor=(long)root.Attribute("cursor");
-                foreach(var e in root.Elements("Hit")) h.Hit((string)e.Attribute("ip"),(long)e);
+                foreach(var e in root.Elements("Pause")) h.pauses[(string)e.Attribute("ip")]=Pause.Read(e);
+                foreach(var e in root.Elements("Hit")) {
+                    string ip=(string)e.Attribute("ip");
+                    if(!h.hits.ContainsKey(ip)) h.hits[ip]=new List<long>();
+                    h.hits[ip].Add((long)e);
+                }
             }
             return h;
         }
@@ -106,8 +123,9 @@ partial class Guard : ServiceBase {
         backlog=null;
     }
     static bool ResetExempt(History h,HashSet<string> blocked,HashSet<string> trusted) {
-        if(h.hits.Count==0) return false;
         bool changed=false;
+        foreach(string ip in trusted) changed |= h.pauses.Remove(ip);
+        foreach(string ip in blocked) changed |= h.pauses.Remove(ip);
         foreach(string ip in trusted) changed |= h.hits.Remove(ip);
         foreach(string ip in blocked) changed |= h.hits.Remove(ip);
         return changed;
@@ -240,12 +258,14 @@ partial class Guard : ServiceBase {
         var blocked=Parse(raw);
         var trusted=Parse(File.ReadAllText(Trust));
         try {
-            if(history==null) history=History.Load();
+            if(history==null || (File.Exists(State) && history.saved!=File.GetLastWriteTimeUtc(State))) history=History.Load();
+            history.rules=LoadRules();
             var additions=new List<string>();
             string signature=String.Join(",",local.Names);
             bool changed=false;
             if(lastNetworks!=signature) {
                 foreach(var ip in history.hits.Keys.Where(local.Contains).ToArray()) changed|=history.hits.Remove(ip);
+                foreach(var ip in history.pauses.Keys.Where(local.Contains).ToArray()) changed|=history.pauses.Remove(ip);
             }
             changed|=ReadEvents(history,blocked,trusted,additions,local);
             if(additions.Count>0) {
@@ -272,6 +292,11 @@ partial class Guard : ServiceBase {
                 recorded=new HashSet<string>(blocked);
             } catch(Exception ex) { Log("Could not save block history: "+ex.Message); }
         }
+        // Timed blocks are local firewall state only, never permanent imports or publications.
+        if(history!=null) {
+            long now=DateTime.UtcNow.Ticks;
+            foreach(var pair in history.pauses) if(pair.Value.End>now) blocked.Add(pair.Key);
+        } else blocked.UnionWith(ActiveTimers().Keys);
         blocked.ExceptWith(trusted);
         blocked.RemoveWhere(local.Contains);
 
@@ -342,10 +367,6 @@ partial class Guard : ServiceBase {
         Check(Address("::1")==null && Address("127.0.0.1")==null && Address("*")==null && Address("-")==null);
         Check(Parse("# test\n"+ip+"\n"+ip+"\n2001:db8::1").Count==2);
         var h=new History();
-        for(int i=0;i<4;i++) Check(!h.Hit(ip,i));
-        Check(!h.Hit("192.0.2.2",4)); Check(h.Hit(ip,Window)); Check(!h.Hit(ip,Window+1));
-        for(int i=0;i<4;i++) Check(!h.Hit("other",i));
-        Check(!h.Hit("other",Window+1));
         Check(Plan(new string[0]).Count==0 && Plan(Enumerable.Range(1,101).Select(n=>"192.0.2."+n)).Count==4);
         Check(SameAddresses(ip+"/255.255.255.255",ip));
         string cwd=Directory.GetCurrentDirectory();
@@ -357,33 +378,28 @@ partial class Guard : ServiceBase {
             File.WriteAllText(State,"<History cursor='88' fullScan='1'><Hit ip='192.0.2.1'>4</Hit></History>");
             Check(History.Load().cursor==0);
             long day=TimeSpan.FromDays(1).Ticks;
-            var spaced=Enumerable.Range(1,6).Select(n=>Tuple.Create((long)n,day*n,ip)).ToArray();
-            var accumulated=new History();
-            var blocks=new HashSet<string>(); var allowed=new HashSet<string>(); var added=new List<string>();
-            Apply(accumulated,blocks,allowed,added,spaced.Take(5));
-            Check(blocks.Count==0 && accumulated.hits[ip].Count==5);
-            accumulated.Save(); accumulated=History.Load();
-            Apply(accumulated,blocks,allowed,added,spaced);
-            Check(added.Count==1 && blocks.Contains(ip) && !accumulated.hits.ContainsKey(ip));
-            blocks.Clear(); accumulated.Save(); accumulated=History.Load();
-            Apply(accumulated,blocks,allowed,added,spaced);
-            Check(blocks.Count==0 && !accumulated.Hit(ip,day*900));
-            allowed.Add(ip); Check(ResetExempt(accumulated,blocks,allowed) && accumulated.hits.Count==0);
-            Check(!accumulated.Hit(ip,1));
-            for(int i=0;i<4;i++) Check(!accumulated.Hit(ip,day+i));
-            Check(accumulated.Hit(ip,day+4));
-            Console.WriteLine("Passed sixth failure across days, restart, old history migration, trust and unblock reset.");
-            var events=Enumerable.Range(1,10).Select(n=>Tuple.Create((long)n,(long)n,ip)).ToArray();
-            var b=new HashSet<string>(); var t=new HashSet<string>(); var a=new List<string>();
-            h=new History();
-            Apply(h,b,t,a,events.Take(4)); ResetExempt(h,b,t); h.Save(); h=History.Load();
-            Check(h.cursor==4 && h.hits[ip].Count==4);
-            Check(a.Count==0);
-            Apply(h,b,t,a,events.Take(5)); Check(a.Count==1 && b.Contains(ip)); h.Save();
-            b.Clear(); h=History.Load();
-            Apply(h,b,t,a,events.Take(9)); Check(b.Count==0);
-            Apply(h,b,t,a,events); Check(b.Contains(ip));
-            b.Clear(); t.Add(ip); Apply(new History(),b,t,a,events); Check(b.Count==0);
+            var spaced=Enumerable.Range(1,7).Select(n=>Tuple.Create((long)n,day*n,ip)).ToArray();
+            var b=new HashSet<string>();var t=new HashSet<string>();var a=new List<string>();
+            Apply(h,b,t,a,spaced.Take(6)); Check(b.Count==0 && h.hits[ip].Count==6);
+            h.Save(); h=History.Load();
+            Apply(h,b,t,a,spaced);
+            long now=day*7;
+            for(int round=1;round<=3;round++) {
+                h.Save();h=History.Load();
+                Check(h.pauses[ip].Count==round && h.pauses[ip].End==now+TimeSpan.FromMinutes(10).Ticks);
+                Check(!h.Hit(ip,h.pauses[ip].End-1) && !h.hits.ContainsKey(ip));
+                now=h.pauses[ip].End;
+                for(int j=0;j<6;j++) Check(!h.Hit(ip,now));
+                Check(h.Hit(ip,now)==(round==3));
+            }
+            Check(!h.pauses.ContainsKey(ip) && !h.hits.ContainsKey(ip));
+            h.rules=Rules.ParseRule("2,15,1");
+            Check(!h.Hit(ip,now) && !h.Hit(ip,now+1));
+            Check(h.pauses[ip].End==now+1+TimeSpan.FromMinutes(15).Ticks);
+            t.Add(ip);Check(ResetExempt(h,b,t) && !h.pauses.ContainsKey(ip));
+            Apply(h,b,t,a,spaced);Check(b.Count==0);
+            SaveRules("3,5,0"); Check(LoadRules().ToString()=="3,5,0");File.Delete(RuleFile);
+            Console.WriteLine("Passed seven total, three timed releases, fourth escalation, restart, expiry and custom rule tests.");
             File.WriteAllText(Block,"192.0.2.1\n");
             File.WriteAllText(Trust,"8.8.8.8\n");
             var sample=new HashSet<string>{"8.8.8.8","9.9.9.9"};
@@ -437,6 +453,15 @@ partial class Guard : ServiceBase {
                 Check(ApplyJob(job,out cmd)=="denied" && cmd==null);
             }
             Check(ProfileNumber("Private")==2 && ProfileNumber("Public")==4 && ProfileNumber("Domain")==1);
+            job.action="temporary";job.arg="4.2.2.1,60";
+            Check(ApplyJob(job,out cmd)=="applied" && ActiveTimers()["4.2.2.1"].Manual);
+            Check(!Publishable().Contains("4.2.2.1") && !FleetPayload().Contains("4.2.2.1"));
+            Edit(false,false,"4.2.2.1");
+            Check(!ActiveTimers().ContainsKey("4.2.2.1"));
+            job.action="rules";job.arg="9,20,2";
+            Check(ApplyJob(job,out cmd)=="applied" && LoadRules().ToString()==job.arg);
+            File.Delete(RuleFile);
+            Console.WriteLine("Passed temporary block isolation, early release and Fleet policy command tests.");
             Console.WriteLine("Passed fleet overrides, endpoint-only blocks and managed policy denial tests.");
         } finally {
             Directory.SetCurrentDirectory(cwd);
@@ -447,7 +472,7 @@ partial class Guard : ServiceBase {
         Check(SameAddresses("2001:db8::1-2001:db8::1","2001:db8::1"));
         Console.WriteLine("Passed event query syntax on Application channel and IPv6 normalization.");
         Console.WriteLine("Passed persistence, deduplication, manual removal, reblocking and trusted IP tests.");
-        Console.WriteLine("Passed parsing, filtering, rolling window, reset, isolation and firewall planning tests.");
+        Console.WriteLine("Passed parsing, filtering, timers, reset, isolation and firewall planning tests.");
     }
     static void Main(string[] args) {
         if(args.Contains("--test")) { Test(); return; }

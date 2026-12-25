@@ -86,7 +86,7 @@ partial class Manager : Form {
         PanelFor(1,12,Color.FromArgb(12,113,87));
         tabs.TabPages[0].Controls.Add(searchBar);
         BuildPortTab(); BuildUpdateTab(); BindSorting(); host=null;
-        note=Caption("5 failures in 10 minutes or 6 total. Local networks are exempt from IP blocking.",20,535,840,40,10,false,ink);
+        note=Caption("Temporary blocks stay local. Only permanent public blocks are shared.",20,535,840,40,10,false,ink);
         zoneCaption=Caption("",20,572,620,26,9,true,ink);
         update=Caption("",20,598,620,30,9,false,ink);
         ActionButton("Update RDPGuard",666,581,194,blue,CheckNow);
@@ -203,11 +203,49 @@ partial class Manager : Form {
         var add=ActionButton(i==0?"Block":"Allow",722,51,94,color,delegate { Change(i,true); });
         field.KeyDown+=delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Enter) {e.SuppressKeyPress=true;add.PerformClick();} };
         var list=lists[i]=Table(94,270,i==0?"Blocked IPs":"Allowed IPs");
-        list.Columns.Add(i==0?"IP address":"IP address or network",334);
+        list.Columns.Add(i==0?"IP address":"IP address or network",i==0?266:334);
         list.Columns.Add("Added (server time)",207);
-        list.Columns.Add("Status",230);
+        list.Columns.Add("Status",i==0?298:230);
         ActionButton("Remove selected",636,376,180,ink,delegate { Change(i,false); });
-        Caption(i==0?"IP blocks apply to all ports and protocols in both directions.":"Automatic networks follow the server adapters and cannot be removed.",x,371,616,44,9,false,ink);
+        if(i==0) {
+            ActionButton("Temporary block",12,376,170,color,delegate { RuleEditor(true); });
+            ActionButton("Blocking rules",190,376,148,blue,delegate { RuleEditor(false); });
+            summary=Caption("",350,370,280,46,9,false,ink);
+        } else Caption("Automatic networks follow the server adapters and cannot be removed.",x,371,616,44,9,false,ink);
+    }
+    Label summary;
+    System.Collections.Generic.Dictionary<string,string> temporary=new System.Collections.Generic.Dictionary<string,string>();
+    void RuleEditor(bool timed) {
+        try {
+            var r=Guard.LoadRules();
+            using(var dialog=new Form {Text=timed?"Temporary block":"Blocking rules for "+Environment.MachineName,
+                    Font=Font,Icon=Icon,ClientSize=new Size(470,278),FormBorderStyle=FormBorderStyle.FixedDialog,
+                    MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent}) {
+                var address=new TextBox {Bounds=new Rectangle(18,38,434,30),Text=fields[0].Text,Visible=timed};
+                dialog.Controls.Add(address);
+                var inputs=new NumericUpDown[3];
+                for(int i=0;i<3;i++) {
+                    string title=new[]{"Total failures per IP","Block duration in minutes","Timed releases before permanent block"}[i];
+                    dialog.Controls.Add(new Label {Bounds=new Rectangle(18,16+48*i,316,30),
+                        Text=timed && i==0?"IP address":title,Visible=!timed || i!=2});
+                    inputs[i]=new NumericUpDown {Bounds=new Rectangle(344,14+48*i,108,28),
+                        Minimum=i==2?0:1,Maximum=new[]{1000,10080,100}[i],Value=new[]{r.Failures,r.Minutes,r.Releases}[i],Visible=!timed || i==1};
+                    dialog.Controls.Add(inputs[i]);
+                }
+                if(timed) { inputs[1].Top=85; dialog.Controls[3].Top=87; }
+                dialog.Controls.Add(new Label{Bounds=new Rectangle(18,149,432,64),Text=timed?
+                    "Blocks all traffic on this server only. This timer does not use an automatic release.":
+                    "Failures accumulate across time. Each release starts a new count. Zero releases means permanent on the first threshold. Active timers keep their expiry."});
+                var save=new Button {Text=timed?"Block temporarily":"Save rules",Bounds=new Rectangle(267,225,185,36),DialogResult=DialogResult.OK};
+                dialog.Controls.Add(save); dialog.AcceptButton=save;
+                if(dialog.ShowDialog(this)!=DialogResult.OK) return;
+                if(timed) Guard.Temporary(address.Text,(int)inputs[1].Value);
+                else Guard.SaveRules(String.Join(",",inputs.Select(n=>((int)n.Value).ToString())));
+                if(timed) fields[0].Clear();
+                note.Text=timed?"Local timer saved. The service updates firewall rules on the next scan.":"Server rules saved.";
+                Reload();
+            }
+        } catch(Exception ex) { MessageBox.Show(this,ex.Message,"Change failed"); }
     }
     void Change(int i,bool add) {
         string ip=add?fields[i].Text.Trim():(lists[i].SelectedItems.Count==0?null:lists[i].SelectedItems[0].Text);
@@ -225,6 +263,7 @@ partial class Manager : Form {
     string IPStatus(int i,string value) {
         if(i==1) return value.Contains("/")?"Automatic local network":"Allowed";
         if(networks.Contains(value)) return "Exempt (local)";
+        if(temporary.ContainsKey(value) && !manualAllowed.Contains(value)) return temporary[value];
         return manualAllowed.Contains(value)?"Exempt (allowed)":"Blocked";
     }
     void RenderLists() {
@@ -265,6 +304,18 @@ partial class Manager : Form {
             var zone=Guard.ServerZone();
             zoneCaption.Text="Server time zone: "+zone.Id;
             cached[0]=Guard.Rows(false,zone,addedTicks[0]);
+            var rules=Guard.LoadRules();
+            summary.Text=rules.Failures+" failures / "+rules.Minutes+" min block\n"+rules.Releases+" timed releases before permanent";
+            temporary.Clear();
+            var extra=new System.Collections.Generic.List<Tuple<string,string>>();
+            foreach(var pair in Guard.ActiveTimers()) {
+                if(addedTicks[0].ContainsKey(pair.Key)) continue;
+                var p=pair.Value;
+                addedTicks[0][pair.Key]=p.Start;
+                extra.Add(Tuple.Create(pair.Key,Guard.ServerTime(new DateTime(p.Start,DateTimeKind.Utc),zone)));
+                temporary[pair.Key]=(p.Manual?"Manual":"Timed #"+p.Count)+" until "+Guard.ServerTime(new DateTime(p.End,DateTimeKind.Utc),zone);
+            }
+            cached[0]=cached[0].Concat(extra).ToArray();
             networks=LocalNetworks.Read();
             var manual=Guard.Rows(true,zone,addedTicks[1]);
             manualAllowed=new System.Collections.Generic.HashSet<string>(manual.Select(row=>row.Item1));

@@ -97,6 +97,7 @@ partial class Guard {
                 lines.Add(allow?Stamped(ip):Sourced(ip,remote?"targeted":"local"));
             } else {
                 if(!values.Contains(ip)) {
+                    if(!allow && ReleaseTimer(ip)) return;
                     if(remote && !allow) { Remember(new[]{ip}); return; }
                     throw new InvalidOperationException("Address already removed.");
                 }

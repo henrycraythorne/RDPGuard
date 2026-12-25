@@ -1,11 +1,19 @@
-# RDPGuard 3.7.0
+# RDPGuard 3.8.0
 
 Fleet reporting is automatic on install and upgrade. The service sends the machine name, version and public blocked IPs to https://rdpguard.craythornesecurity.com every five minutes. To opt out, use Manager > Fleet > Disconnect or create Fleet.disabled in the installation directory before setup.
 
 A Windows service and desktop manager for blocking repeated failed logons.
-RDPGuard blocks an IP after five failures in ten minutes or six failures over any period, whichever occurs first. It applies inbound and outbound
-Windows Firewall blocks on all protocols and ports. An IP stays blocked until
-removed. Requires x64 Windows Server, .NET Framework 4.8, Windows PowerShell
+RDPGuard applies inbound and outbound Windows Firewall blocks on all ports and protocols.
+
+Server-specific blocking rules
+------------------------------
+The default is seven failures per source IP on one server, accumulated without a time limit. The first three qualifying cycles each block for ten minutes. Each expiry starts a fresh count. Failures during a block do not count. The fourth qualifying cycle creates a permanent block. Public permanent detections from trusted servers enter Fleet Management and reach connected endpoints at their next successful sync. Local networks, allowed addresses and existing local import overrides still take precedence. New local failures can qualify again. Use Allowed IPs for a lasting exemption.
+
+In Manager open Blocked IPs and select Blocking rules. In Fleet Management select Manage, then Edit blocking rules. Set the failure threshold (1-1000), duration in minutes (1-10080) and timed releases (0-100). Zero releases makes the first qualifying block permanent. New rules affect subsequent failures. Current timers retain their expiry. BlockingRules.txt stores the three numbers in that order. The default is 7,10,3.
+
+Select Temporary block in either interface for a one-server timer. Manual timers never consume automatic releases. Timed blocks do not enter BlockedIPs.txt or any shared feed. A separate permanent block for the same IP can still take precedence. Manager shows expiry in server local time. Remove selected releases a timer early. Automatic timers count toward the release limit even if ended early. The service enforces expiry on its next successful scan. History.xml retains failures, timers and release counts across restarts. Retained events use their original timestamps. An upgrade keeps existing permanent blocks, exemptions, partial counts and the event cursor.
+
+Requires x64 Windows Server, .NET Framework 4.8, Windows PowerShell
 5.1, NetSecurity and Windows Defender Firewall. The GUI requires Desktop Experience.
 
 ## Install or upgrade from GitHub
@@ -34,8 +42,8 @@ cannot trigger a block. Domain policy can override local firewall and audit sett
 
 ## Historical matches
 
-On first install or migration from any older version, the service reads all available 4625
-events in the active Security channel in record order. Both thresholds apply to historical failures. The service retains up to five outstanding failure times per IP without expiration in
+On first install or when no compatible history exists, the service reads all available 4625
+events in the active Security channel in record order. Outstanding failures are kept in
 History.xml. Restarts resume from the saved position, including time offline.
 It cannot recover overwritten records or read separately exported EVTX files.
 A large backfill can delay live processing. Watch Guard.log for completion.

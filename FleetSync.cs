@@ -62,6 +62,15 @@ partial class Guard {
         launch=null;
         if(job.id<1 || job.expires<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() || !Enrolled) return "denied";
         switch(job.action) {
+            case "rules":
+                SaveRules(job.arg);
+                return "applied";
+            case "temporary":
+                var parts=job.arg.Split(',');
+                int duration;
+                if(parts.Length!=2 || !PublicIP(parts[0]) || !int.TryParse(parts[1],out duration)) return "denied";
+                Temporary(parts[0],duration);
+                return "applied";
             case "block":
             case "unblock":
                 if(!PublicIP(job.arg) || Address(job.arg)!=job.arg) return "denied";
@@ -93,7 +102,7 @@ partial class Guard {
     }
     static FleetResponse Exchange(string token,bool poll,string after,Receipt ack) {
         var serializer=new JavaScriptSerializer();
-        var payload=serializer.Serialize(new {machine=Environment.MachineName,consent=Managed,profiles=ProfileStates(),poll=poll,after=after,ack=ack});
+        var payload=serializer.Serialize(new {machine=Environment.MachineName,consent=Managed,profiles=ProfileStates(),poll=poll,after=after,ack=ack,rules=LoadRules().ToString()});
         return serializer.Deserialize<FleetResponse>(PostFleet(token,"/api/v2/sync",payload,262144));
     }
     static void SaveReceipt(Receipt ack) {

@@ -1,4 +1,4 @@
-RDPGuard 3.7.0 | Windows Server x64
+RDPGuard 3.8.0 | Windows Server x64
 
 Fleet reporting is automatic on install and upgrade. The service sends the machine name, version and public blocked IPs to https://rdpguard.craythornesecurity.com every five minutes. To opt out, use Manager > Fleet > Disconnect or create Fleet.disabled in the installation directory before setup.
 ==============================
@@ -85,10 +85,16 @@ Both lists display the time added on this server in the server time zone.
 RDPGuard stores UTC in # added= comments. Untagged rows show Unknown.
 A block resets the failure count. Unblocked IPs start with a fresh count.
 The first upgrade to 3.3 rescans retained events to rebuild cumulative counts.
-The service scans about every 3 seconds. Five failures from one IP within ten minutes or six failures from that IP over any period trigger inbound and outbound Windows Firewall blocks
+The service scans about every 3 seconds. Thresholds trigger inbound and outbound Windows Firewall blocks
 for that remote IP on every port, protocol and profile. This includes TCP,
 UDP and ICMP. Existing connections may persist.
-Blocks stay in place until removed or overridden by the trusted list.
+Server-specific blocking rules
+------------------------------
+The default is seven failures per source IP on one server, accumulated without a time limit. The first three qualifying cycles each block for ten minutes. Each expiry starts a fresh count. Failures during a block do not count. The fourth qualifying cycle creates a permanent block. Public permanent detections from trusted servers enter Fleet Management and reach connected endpoints at their next successful sync. Local networks, allowed addresses and existing local import overrides still take precedence. New local failures can qualify again. Use Allowed IPs for a lasting exemption.
+
+In Manager open Blocked IPs and select Blocking rules. In Fleet Management select Manage, then Edit blocking rules. Set the failure threshold (1-1000), duration in minutes (1-10080) and timed releases (0-100). Zero releases makes the first qualifying block permanent. New rules affect subsequent failures. Current timers retain their expiry. BlockingRules.txt stores the three numbers in that order. The default is 7,10,3.
+
+Select Temporary block in either interface for a one-server timer. Manual timers never consume automatic releases. Timed blocks do not enter BlockedIPs.txt or any shared feed. A separate permanent block for the same IP can still take precedence. Manager shows expiry in server local time. Remove selected releases a timer early. Automatic timers count toward the release limit even if ended early. The service enforces expiry on its next successful scan. History.xml retains failures, timers and release counts across restarts. Retained events use their original timestamps. An upgrade keeps existing permanent blocks, exemptions, partial counts and the event cursor.
 The service checks for firewall drift every minute. Do not edit its rules
 directly or reuse names beginning with RdpGuard. Rules group up to 100 IPs.
 
@@ -103,7 +109,7 @@ in events and rejected in files.
 
 Save promptly to avoid overwriting a new entry. Keep both files present.
 An invalid entry pauses synchronization until corrected. A removed IP can be
-blocked again once either threshold is met. History.xml tracks counts and the
+blocked again after reaching the threshold. History.xml tracks counts and the
 Security log cursor across restarts. Leave it intact. Guard.log records UTC
 updates and errors and rotates to Guard.old.log at about 4 MiB.
 
@@ -129,8 +135,8 @@ protocol and Any ports. Look for the test IP in both address filters.
 
 Check the address appears, then delete that line, save and verify it disappears.
 For an end-to-end check use a separate untrusted lab client and a nonexistent
-test username. Check Event Viewer > Windows Logs > Security for five matching
-4625 events with that source IP and logon type within ten minutes. Verify the
+test username. Check Event Viewer > Windows Logs > Security for seven matching
+4625 events with that source IP and logon type under the default settings. Verify the
 blocklist, log and rules, and try a new connection from the lab client. Remove
 the test IP afterward. Never use a real account for deliberate failures.
 
